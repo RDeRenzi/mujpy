@@ -177,10 +177,6 @@ class suite(object):
         checks each datafile in the internal list 
         """
 
-        from mujpy.muroot2py.muroot2py import muroot2py as rootload 
-        from musr2py import MuSR_td_PSI_bin as psiload
-        from mujpy.muisis2py.muisis2py import munxs2py as isisload
-        # muisis2py has the same methods as musr2py
         from mujpy.tools.tools import get_datafilename, get_title, short_path#, tk_error
         from os.path import isfile
         
@@ -188,8 +184,10 @@ class suite(object):
             # datafilename, e.g. deltat_tdc_gps_0001.bin, contains '_instrument name_'
             instruments = ['gps','gpd','dolly','flame','ltf','hifi','vms','lem',
                            'mus','emu','hif','arg','chr']
+            instrument = None
             for instr in instruments: 
-                if instr in run_.Filename():
+                if (instr in run_.Filename() or 
+                    instr.upper() in run_.Filename()):
                     instrument = instr.upper()
                     break
             return instrument
@@ -203,17 +201,21 @@ class suite(object):
             # PSI cases
             facility = 'PSI'
             if self.datafile[-4:]=='root': # 
+                from mujpy.muroot2py.muroot2py import muroot2py as rootload 
                 run_ = rootload(path_and_filename)
                 if run_.read_not_OK: return False, '************  E: uproot error {run.read_not_OK}'
                                                      #012345678901234
             elif self.datafile[-3:] in ['bin','mdu']:
+                from mujpy.tools.tools import Psiload as psiload
+                # overloads the .get_facility() method
                 run_ = psiload()
                 readOK = run_.read(path_and_filename)
                 if readOK: return False, '************  E: MuSR_td_PSI_bin error {readOK}'
                                          #012345678901234
             elif self.datafile[-3:]=='nxs': 
+                from mujpy.muisis2py.muisis2py import munxs2py as isisload
                 try: 
-                    run_ = isisload(path_and_filename,'r')
+                    run_ = isisload(path_and_filename)
                     read_ok = True
                     facility = 'ISIS'
                 except Exception as e:
@@ -224,7 +226,7 @@ class suite(object):
             if j or k: # not the first in runadd list, or not the first run in runlist
                 dif_nhs = ( self.numhis != run_.get_numberHisto_int() )
                 dif_bwt = ( self.binwidth != run_.get_binWidth_ns() )
-                dif_t0 = not self.promptfit(run_,check=True)
+                dif_t0 = not self.promptfit(run_,check=True) # checks only prompt consistency, does not overwrite
                 if dif_nhs:
                     string = f'************  W: File {path_and_filename} has wrong histoNumber {numhis}'
                               #012345678901234
@@ -259,13 +261,13 @@ class suite(object):
                     #start = perf_counter()
                     # promptfit takes ~0.1 s per histogram on bulkmusr
                     if self.promptfit(run_): # j=0 and k=0, first promptfit, first run in first runadd list
-                        #elapsed = perf_counter() - start
-                        #self.console(f"Promptfit Elapsed: {elapsed:.3f} s") # 0.5 s per dataset
+                        # defines also self.time
+                        # check = False, saves self.nt0, self.dt0 
                         runadd.append(run_)   # appends first run to runadd
                         runs_added = run
                         self.loadfirst = True
                     else:
-                        string = '************   E: Unexpected wrong first promptfit'
+                        string = '************   E: Untracked wrong first promptfit (e.g. empty data?)'
                                  #012345678901234
                         return False, string
                 else:
@@ -278,8 +280,11 @@ class suite(object):
         title = get_title(run_)
         self.console(f'{filename_short} loaded, run {runs_added}: {title}')
 
-        _,_,_,_,string = self.slice_for_back_counts(k,-1) # 0.07 s per MusrRoot file on pc34 
-        self.console(string)#
+        if self._the_runs_[0][0].get_facility().upper() != 'ISIS':
+            # only needed for string (background per bin) which is 0!
+            tup = (0,self.histoLength,1)
+            _,_,_,_,_,string = self.slice_for_back_counts(k,-1,tup) # 0.07 s per MusrRoot file on pc34 
+            self.console(string)#
 
         return True, ''
 
@@ -390,7 +395,7 @@ class suite(object):
         return True
 
               
-    def promptfit(self,the_run, mprint = True, check=False):
+    def promptfit(self,the_run, mprint = False, check=False):
         """
         indentifies t0 and stores self.nt0 array (all intruments) [ISIS check]
 
@@ -398,7 +403,7 @@ class suite(object):
 
             the_run         single run instance for which t=0 is required
             ``*mprint``     True sets Minuit.print.level = 1, False 0
-            ``*check``      False, saves output thorugh self
+            ``*check``      False, saves output through self
                             True, for all subsequent instances,
                                 does nothing if the_run checks with
                                     self.numhis
@@ -416,10 +421,11 @@ class suite(object):
             t0 edge method for ISIS (all), now broken
             t0 guess method for PSI hifi 
 
-        WARNING: this module is tenporarily for PSI only, included root        
+        WARNING: this module is temporarily for PSI only, included root
+        jupyter qt mudashed, requiring a dispatcher always has self.mplot=False, command line calls can have qt 
         """
 
-        from numpy import array, where, arange, zeros, zeros_like, mean, ones, sqrt, linspace, any 
+        from numpy import array, argmax, arange, zeros, zeros_like, mean, ones, sqrt, linspace, any 
         from iminuit import Minuit, cost
         import matplotlib.pyplot as P
         from mujpy.mucomponents.muprompt import muprompt
@@ -428,6 +434,7 @@ class suite(object):
         from mujpy.tools.plot import set_fig 
 
         if self.mplot and not check:  # setup figure window if a plot of the prompt peak or edge fits is required
+
             font = {'size'   : 8}
             P.rc('font', **font)
             dpi = 100. # conventional screen dpi
@@ -436,31 +443,32 @@ class suite(object):
                 nrow, ncol = 2,3
                 kwargs = {'figsize':(7.5,5),'dpi':dpi}
                 title = 'Prompts t0 fit'
-                prompt_fit_text = [None]*self.numhis
             elif self.datafile[-3:] =='mdu': # PSI HIFI        
                 nrow, ncol = 3,3
                 ###################
                 #  set figure, axes (8  real counters, python number 1 2 3 4 5 6 7 8
                 ###################
-                # fig_counters,ax_counters = P.subplots(3,3,figsize=(9.5,9.5),dpi=dpi)
+                # fig_counters,ax = P.subplots(3,3,figsize=(9.5,9.5),dpi=dpi)
                 kwargs = {'figsize':(9.5,9.5),'dpi':dpi}
                 title = 'HIFI start histo guess'
             elif self.datafile[-3:]=='nxs': # ISIS
-                nrow, ncol = 3,3
+                
+                ncol = int(sqrt(self.numhis))
+                nrow = -(-self.numhis//ncol) # a huge matrix
                 ###################
                 #  set figure, axes 
                 ###################
-                kwargs = {'figsize':(5,4),'dpi':dpi}
+                kwargs = {'figsize':(15,15),'layout':'tight','dpi':dpi}
                 title = 'Edge t0 fit'
-            fig_counters,ax_counters = set_fig(num,nrow,ncol,title,**kwargs)
-            fig_counters.canvas.set_window_title(title)
+            fig_counters,ax = set_fig(num,nrow,ncol,title, **kwargs) # creates or recovers the figure
+            #fig_counters.canvas.set_window_title(title)
         
         if self._the_instrument_  == 'LEM':
             # t0 calibration encoded in file, override only by setting self.nt0 by hand
             # self.nt0 and self.dt0 are independent of self.LEM_back_subt
 
             nt0 = array([int(the_run.get_t0_int(k)) for k in range(self.numhis)])
-            if 'nt0' in self.__dir__(): 
+            if hasattr(self,'nt0'): 
                 if any(self.nt0 < nt0 - 1) or any(self.nt0 > nt0 + 1): # to allow for small difference in rounding
                     return False
             elif not check:
@@ -482,7 +490,7 @@ class suite(object):
             npeaks = []
             for counter in range(self.numhis):
                 histo = array(the_run.get_histo_vector(counter,1))
-                binpeak = where(histo==histo.max())[0][0]
+                binpeak = argmax(histo)
                 npeaks.append(binpeak)
             npeaks = array(npeaks)
 
@@ -496,10 +504,10 @@ class suite(object):
     
             x0 = zeros(self.numhis) # for center of peaks
 
-            if self.mplot and not check:
-                for counter in range(self.numhis,sum(ax_counters.shape)):
-                    ax_counters[divmod(counter,3)].cla()
-                    ax_counters[divmod(counter,3)].axis('off')
+            #if self.mplot and not check:
+            #    for counter in range(self.numhis,sum(ax.shape)):
+            #        ax[divmod(counter,3)].cla()
+            #        ax[divmod(counter,3)].axis('off')
 
             for counter in range(self.numhis):
                 # prepare for muprompt fit
@@ -521,18 +529,31 @@ class suite(object):
                 A,X0,Dx,Ak1,Ak2 = m.values
                 x0[counter] = X0 # store float peak bin position (fractional)  
 
-            if self.mplot and not check:    # do plot
-                n1 = npeaks[counter]-50
-                n2 = npeaks[counter]+50
-                x3 = arange(n1,n2,1./10.)
-                ax_counters[divmod(counter,3)].cla()
-                ax_counters[divmod(counter,3)].plot(x[n1:n2],y[n1:n2],'.')
-                ax_counters[divmod(counter,3)].plot(x3,mm.f(x3,A,X0,Dx,Ak1,Ak2))
-                x_text,y_text = npeaks[counter]+10,0.8*max(y)
-                prompt_fit_text[counter] = ax_counters[
-                                              divmod(counter,3)].text(x_text,y_text,
-                 r'Det #{}\nt0={}bin\n$\delta$t0={:.2f}'.format(counter+1,
-                 x0.round().astype(int)[counter],x0[counter]-x0.round().astype(int)[counter]))
+                if self.mplot and not check:    # do plot
+                    n1 = npeaks[counter]-50
+                    n2 = npeaks[counter]+50
+                    x3 = arange(n1,n2,1./10.)
+                #ax[divmod(counter,3)].cla() cleared in set_fig
+                    ax[divmod(counter,3)].plot(x[n1:n2],y[n1:n2],'.')
+                    yth = mm.f(x3,A,X0,Dx,Ak1,Ak2)
+                    ax[divmod(counter,3)].plot(x3,yth)
+                    x_text = npeaks[counter]+10
+                    nt0 = x0.round().astype(int)[counter]
+                    dt0 = x0[counter] - nt0
+                    ax[divmod(counter,3)].text(
+                                    n1+2,
+                                    0.9*max(yth),
+                                    f'Det {counter+1}',
+                                    color='0.3')
+                    ax[divmod(counter,3)].text(
+                                    x_text,
+                                    0.9*max(yth),
+                                    f't0={nt0}',
+                                    color = 'r')
+                    ax[divmod(counter,3)].text(
+                                    x_text,
+                                    0.82*max(yth),
+                                    rf'$\delta$t0={dt0:.2f}ns')
 
             ##############################################################################
             # Simple cases:                                                              #
@@ -549,13 +570,13 @@ class suite(object):
 
                 # these three are the sets of parameters used by other methods
             nt0 = x0.round().astype(int) # bin of peak, nd.array of shape run.get_numberHisto_int()
-            if 'nt0' in self.__dir__(): 
+            if hasattr(self,'nt0'): 
                 if any(self.nt0 < nt0 - 1) or any(self.nt0 > nt0 + 1): # to allow for small difference in rounding
                     return False
             elif not check:
                 self.nt0 = nt0
                 self.dt0 = x0-self.nt0 # fraction of bin, nd.array of shape run.get_numberHisto_int() 
-                self.lastbin = self.nt0.min() - self.prepostpk[0] # nd.array of shape run.get_numberHisto_int() 
+                # self.lastbin = self.nt0.min() - self.prepostpk[0] # useless: it is overwritted just before being used) 
 
         elif self._the_instrument_ == 'HIFI' and self._the_facility_ == 'PSI': # self.datafile[-3:] =='mdu': # PSI HIFI
             first_plateau = - 500
@@ -581,7 +602,7 @@ class suite(object):
                     self.console('     set to arbitrary bin 20000')
                     npeaks.append(20000)
                 else:
-                    npeaks.append(where(histo==histo.max())[0][0])
+                    npeaks.append(argmax(histo))
                 ###############
                 # now fit it
                 ###############
@@ -608,71 +629,84 @@ class suite(object):
             # just show where this is and save parameters
             ############################
             if self.mplot and not check:     # do plot
-                prompt_fit_text = [None]*ncounters   
                 n2 = x0.max() + second_plateau # counter independent bin interval
                 n1 = x0.min() + first_plateau
                 for counter in range(ncounters):
-                    ax_counters[divmod(counter,3)].cla()
-                    # ax_counters[divmod(counter,3)].axis('off')
+                    ax[divmod(counter,3)].cla()
+                    # ax[divmod(counter,3)].axis('off')
                     histo = the_runs.get_histo_vector(counter,1)
                     x = arange(n1,n2+1,dtype=int) # n2-n1+1 bins from n1 to n2 included for plotting
                     y = histo[n1:n2+1]
                     x3 = arange(n1,n2)
-                    ax_counters[divmod(counter,3)].plot(x,y,'.')
-                    ax_counters[divmod(counter3)].plot(x,
+                    ax[divmod(counter,3)].plot(x,y,'.')
+                    ax[divmod(counter3)].plot(x,
                                 step(x,a[counter],npeaks[counter],dn[counter],b[counter]),'r-')
                     x_text,y_text = npeaks[counter]+10,0.8*histo.max()
-                    prompt_fit_text[counter] = ax_counters[divmod(counter,3)].text(x_text,
+                    ax[divmod(counter,3)].text(x_text,
                                   y_text,'Det #{}\nt0={}bin'.format(counter+1,x0[counter]))
             nt0 = x0
-            if 'nt0' in self.__dir__(): 
+            if hasattr(self,'nt0'): 
                 if any(self.nt0 < nt0 - 1) or any(self.nt0 > nt0 + 1): # to allow for small difference in rounding
                     return False
             elif not check:
                 self.nt0 = nt0
                 self.dt0 = zeros_like(self.nt0) # unused for hifi
-                self.lastbin = self.nt0.min() # unused for hifi
+                # self.lastbin = self.nt0.min() # useless: it is overwritted just before being used
 
         elif self._the_facility_ == 'ISIS': # self.datafile[-3:]=='nxs': # ISIS
-            histo = the_run.get_histo_vector(counter,1)
-            error = sqrt(histo)
-            error[where(error==0)]=1
-            dh = histo[1:]-histo[:-1]
-            kt0 = where(dh==dh.max())[0] # [0]
-            musbin = the_run.get_binWidth_us()
-            t0 = kt0*musbin
-            N = histo[int(kt0)+10]*TauMu_mus()
-            D = 0.080
-            n1 = 0
-            n2 = 101
-            t = musbin*linspace(n1,n2-1,n2)
-            mm = muedge()
-            mm._init_(t,histo[n1:n2])
-            m = Minuit(mm,t00=t0,N=N,D=D)
-            m.errors=(t0/100,N/100,0.8)
-            m.print_level = 1 if mprint else 0                   
-            m.migrad()
-            t0,N,D = m.values
+            # warning!! counter is not defined here
+            nt0, dt0 = zeros(self.numhis), zeros(self.numhis)
+            if self.mplot and not check:
+                for _ax in fig_counters.axes:
+                    _ax.set_xticks([])
+                    _ax.set_yticks([])
+            for counter in range(self.numhis):
+                histo = the_run.get_histo_vector(counter,1) # ,1 means no binning
+                error = sqrt(histo)
+                error[error == 0] = 1
+                dh = histo[1:]-histo[:-1]
+                kt0 = argmax(dh)
+                musbin = the_run.get_binWidth_us()
+                nsbin = musbin*1000
+                t0 = kt0*musbin 
+                N = histo[kt0+10]*TauMu_mus()
+                D = 0.080
+                n1 = 0
+                n2 = 51
+                t = musbin*linspace(n1,n2-1,n2)
+                mm = muedge()
+                mm._init_(t,histo[n1:n2])
+                m = Minuit(mm,t00=t0,N=N,D=D)
+
+                m.errors=(t0/100,N/100,0.8)
+                m.limits=([0,None],[0,None],[0,None])
+                m.print_level = 1 if mprint else 0                   
+                m.migrad()
+                t0,N,D = m.values
             
-            
-            if self.mplot and not check:    # do plot
-                ax_counters.plot(t,histo[n1:n2],'.')
-                ax_counters.plot(t,mm.f(t,t0,N,D))
-                x_text,y_text = t[int(2*n2/3)],0.2*max(histo[n1:n2])
-                ax_counters.text(x_text,y_text,'t0 = {:.1f} mus'.format(t0))
-            nt0 =  array([t0/the_run.get_binWidth_ns()]).round().astype(int) # bin of peak, 
-            if 'nt0' in self.__dir__(): 
-                if any(self.nt0 < nt0 - 1) or any(self.nt0 > nt0 + 1): # to allow for small difference in rounding
+                nt0[counter] =  round(t0/(musbin)) # bin of peak, 
+                dt0[counter] =  t0 - nt0[counter]*musbin # fraction of bin, in ns
+                if self.mplot and not check:    # do plot
+                    ymax = max(histo[n1:n2])
+                    _ax = fig_counters.axes[counter]
+                    _ax.plot(t,histo[n1:n2],'.')
+                    _ax.plot(t,mm.f(t,t0,N,D))
+                    x_text = t[int(0.55*n2)]
+                    _ax.text(x_text,0.2*ymax,f'{nt0[counter]}',color='r')
+                    _ax.text(x_text,0.1*ymax,f'{dt0[counter]:.2f}ns',color='b')
+                    _ax.text(t[1]/2,0.9*ymax,f'{counter+1}',color='0.4')
+            if hasattr(self,'nt0'): 
+                if any(self.nt0 != nt0): 
                     return False
             elif not check:
-                self.nt0 = nt0
-                self.dt0 = array(t0-self.nt0) # fraction of bin, in ns
-
+                self.nt0 = array(nt0).astype(int)
+                self.dt0 = dt0 # unused for hifi
+                self.lastbin = self.nt0.min() # unised for nxs
+            
         
         if not check:
             self.timebase(the_run)
             if self.mplot:    # show results                  
-                fig_counters.canvas.manager.window.tkraise()
                 P.draw()
 
         return True
@@ -682,7 +716,7 @@ class suite(object):
 ##########################
     def mean_dt0(self):
         """
-        PSI only, calculates average of dt0 over histograms in self.grouping       
+        Calculates average of dt0 over histograms in self.grouping       
         """
 
         from numpy import append, mean
@@ -707,7 +741,7 @@ class suite(object):
         
         Time definition for center of bin n::
 
-            time = (n - self.nt0 + self.offset + self.dt0)*binWidth_ns/1000.
+            time = (n - self.nt0 + self.offset + self.mean_dt0)*binWidth_ns/1000.
 
         1) Assume the prompt is entirely in bin self.nt0. 
             (python convention, the bin index is 0,...,n,... 
@@ -717,75 +751,44 @@ class suite(object):
             Then self.nt0 = n and self.dt0 = 0.5, the same formula applies
         3) Assume the prompt is 0.45 in n and 0.55 in n+1. 
             Then self.nt0 = n+1 and self.dt0 = -0.45, the same formula applies.
+
+        Generates self.histoLength 
         """
 
         import numpy as np
    
         ##################################################################################################
-        # self histoLength = self._the_runs_[0][0].get_histoLength_bin() - self.nt0.max() - self.offset
+        # self histoLength = self._the_runs_[0][0].get_histoLength_bin() - self.nt0.max() - self.offset 
         # needed to set a
         ##################################################################################################
 
         time_bins = np.arange(self.offset,the_run.get_histoLength_bin() - 
                                self.nt0.max())   # 1D np.array
-        binwidth_mus = the_run.get_binWidth_ns()/1000.
-        self.histoLength = the_run.get_histoLength_bin() - self.nt0.max() - self.offset
+        binwidth_mus = the_run.get_binWidth_ns()/1000. 
+        # histoLength is the number of bins, nt0 is the t=0 bin offset is number of bins to skip 
+        # say, offset = 0, nt0 = 0 (first bin in python) histoLength must coincide with get_histoLength_bin()
+        self.histoLength = the_run.get_histoLength_bin() - self.nt0.max() - self.offset 
 
         self.time = time_bins*binwidth_mus 
         
-        if self.datafile[-3:]=='bin' or self.datafile[-3:]=='mdu': # PSI
-            self.time += self.mean_dt0()*binwidth_mus # mean dt0 correction (fraction of a bin, probaby immaterial)
+        #if self.datafile[-3:]=='bin' or self.datafile[-3:]=='mdu': # PSI
+        self.time += self.mean_dt0()*binwidth_mus # mean dt0 correction (fraction of a bin, probaby immaterial)
 
             
-#        # Asymmetry as 
-##        denominator = yfm_ + alpha*self._ybm_)*exp(-x/TauMu_mus()) # f+b normalization count
-##        A = (yf - alpha*yb - (bf - alpha*bb)) / (yfm+alpha*ybm)*exp(-x/TauMu_mus()) 
-##        errexp = sqrt(yf + alpha**2*yb) # equivalent f+b counts
-##        errexp[where(errexp==0)] = 1  #   set to 1 the minimum error for zero equivalent f+b counts
-##        self._e_ = errexp / denominator 
-
-#        # Error eval box:
+#        #                      Error eval box:
 #        # Nf(t), Nb(t) are row counts from the two groupings, forward and backward
-#        # A(t) = y  with background corrected counts Nfc(t) = Nf(t) - bf = yf, 
-#        #                                            Nbc(t) = Nb(t) - bb = yb
-#        # errors eA(T) with renormalized counts
-#        #                                 Nf(t) = cf,
-#        #                                 Nb(t) = cb
+#        # Background corrected counts      y = N - b, (N = Nf,Nb  and y = yf,yb)
+#        # Variance by Poisson and error propagation      ey**2 = N + b 
 
-#        #############################################################
-#        #  ISIS)         Error evaluation, no backgrounds:          #
-#        # Brewers trick to avoid double error propagation:          #
-#        # the denominator is evaluated as an average                #
-#        #       A = [yf(t) - alpha yb(t)]/d          with           #
-#        #    d = (<yf e^t/tau> + alpha <yb e^t/tau>)e-t/tau         #
-#        # yf = sum_{i in f) Ni        yb = sum_{i in b} Ni          #
-#        # ef^2 = yf                   eb^2 = yb                     #
-#        #          eA = sqrt(yf + alpha^2 yb)/d                     #
-#        #-----------------------------------------------------------#
-#        # PSI)          With background                             #
-#        # evaluate bf, bb before prompt for yf, yb respectively     #
-#        #                                                           #
-#        #  A = [yf-bf - alpha(yb-bb)]/[yf-bf + alpha(yb-bb)]        #
-#        #           ef^2, eb^2 are the same                         #
-#        # d = [<(yf-bf)e^t/tau)> + alpha <(yb-bb)e^t/tau>] e^-t/tau #
-#        #   =   [<yfbe>     +    alpha     <ybbe>] e^-t/tau         #
-#        #                                                           #
-#        #     A = [yf - alpha yb - (bf - alpha bb)]/d               #
-#        #                                                           #
-#        #    eA = sqrt(yf + alpha^2 yb)/d                           #
-#        #-----------------------------------------------------------#
-#        # if alpha is a paramter                                    #
-#        # compute and return yf, yb, bf, bb, <yfbe>, <ybbe>         #
-#        # mumodel must compute   d,  A, eA                          #
-#        #############################################################
-#        # for ISIS the PSI formula work with bb and bf zero         #
-#        #############################################################
-#        # rebin eA works for ISIS, must be corrected for PSI        #
-#        # yfm, ybm depend on binning   
+#        # Asymmetry as 
+#        #          A = (yf - alpha*yb) / (yf +alpha*yb)
+#        # error propagation has
+#        #          eA = 2((yf + alpha*yb)**2 *sqrt( (yb*eyf)**2 + (yf*eyb)**2 )
+
 
     def single_for_back_counts(self,krun,kgroup):
         """
-        basic method for single group single run count arrays
+        basic method for unbinned single group single run count arrays with background subtraction
 
         input:: 
 
@@ -797,116 +800,119 @@ class suite(object):
             yfc, ybc, eyfc, eybc, string
                 for PSI, with b_j = mean(data_j before muon arrival)
                     yfc, ybc = sum_{j in for or back} (data_j - b_j)
-                    eyfc, eyfc  = sqrt(sum_{j in for or back}(data_j + (b_j + p(0,b)/n)))
-                        with error e = sqrt(N+b/n), 
-
-                            where p(0,b) is probability for 0 count, 
-                                    either
-                                p_0b = normal probability , ~Poisson std=sqrt(b)
-                                     = exp(-b/2)/sqrt(2*pi*b), or
-                                P_0b = true Poisson = exp(-b) 
+                    eyfc, eyfc  = sqrt(sum_{j in for or back}(data_j + b_j))
+ 
                 for ISIS (b_j = 0)
                     yfc, ybc = sum_{j in for or back} data_j 
                     eyfc, eyfc  = sqrt(sum_{j in for or back}(data_j)
             string collects backgroung mean counts 
 
-        Method used in self.asymmetry_single normal fits, calib (alpha minuit parameter), and self.slice_for_back_counts 
-        (also in mucomponents)
-        
-        .. note::
-
-            calib fits: alpha is a fit parameter with an error, unknown while minimizing
-            at the minimum e_alpha is typically 2e-3 on PSI calib runs
-            Neglected here, 
-            could recalculate chi_square at minimum
-            including error from non corrected chi_square::
-
-                eA = 2*alpha/(self._yfc_ - alpha*self._ybc_)**2 * sqrt((self._ybc_*self._eyfc_)**2 + 
-                     (self._yfc_*self._eybc_)**2) 
+        Method used in mumodel and in self.asymmetry_single
         
         All output objects are 1D numpy arrays
         """
 
-        from numpy import zeros, array, mean, exp, where, sqrt
-        from mujpy.tools.tools import TauMu_mus
+        from numpy import zeros, array, mean, sqrt
 
-        filespec = self.datafile[-3:] # 'bin', 'mdu', "oot" or 'nsx'
-        filespecs = ['bin','mdu']
-        filespecsr = ['bin','mdu','oot']
-        if self.loadfirst:
-            
-            yfc, eyfc = zeros(self.histoLength), zeros(self.histoLength) # counts 
-            ybc, eybc = zeros(self.histoLength), zeros(self.histoLength) # counts 
-            back_f, back_b = [], []
-            n = self.lastbin-self.firstbin    # n of bins in back estimation 
-            n1 = self.nt0[0] + self.offset      # first good bin     
-            n2 = n1 + self.histoLength          # last good bin
-            strt0f, strt0b = '',''
-            for jc,counter in enumerate(self.grouping[kgroup]['forward']): 
-                nc = counter + 8 if self.LEM_back_subt else counter
-                if filespec in filespecsr: # oot is correct! PSI, counter specific range
-                    n1 = self.nt0[counter] + self.offset # first good bin
-                    n2 = n1 + self.histoLength           # last good bin
-                for jrun,run in enumerate(self._the_runs_[krun]): # Add runs
-                    if jrun == 0: 
-                        histo = array(run.get_histo_vector(nc,1))
-                        strt0f += f',t0={self.nt0[counter]}' if jc==0 else f',{self.nt0[counter]}'
-                    else:
-                        histo += array(run.get_histo_vector(nc,1)) # sum counts over runs in forw group
-                back = mean(histo[self.firstbin:self.lastbin]) if filespec in filespecsr and not self.LEM_back_subt else 0. # background added runs
-                e2back = histo[self.firstbin:self.lastbin].sum()/(n*(n-1))
-                yfc += histo[n1:n2] - back # counts in added runs - back, can be negative!
-                eyfc += sqrt(histo[n1:n2]+e2back) # histo counts are >=0 e2back is the variance over constant background subtraction
-                back_f.append(back)
-                   
-            for jc,counter in enumerate(self.grouping[kgroup]['backward']): # first good bin, last good bin from data attay start
-                histo = zeros(self.histoLength)
-                nc = counter + 8 if self.LEM_back_subt else counter
-                if filespec in filespecsr: # oot is correct! PSI, counter specific range
-                    n1 = self.nt0[counter] + self.offset # first good bin
-                    n2 = n1 + self.histoLength           # last good bin
-                for jrun,run in enumerate(self._the_runs_[krun]): # Add runs
-                    if jrun == 0: 
-                        histo = array(run.get_histo_vector(nc,1))
-                        strt0b += f',t0={self.nt0[counter]}' if jc==0 else f',{self.nt0[counter]}'
-                    else:
-                        histo += array(run.get_histo_vector(nc,1)) # sum counts over runs in forw group
-
-                back = mean(histo[self.firstbin:self.lastbin]) if filespec in filespecsr and not self.LEM_back_subt else 0. # background added runs
-                e2back = histo[self.firstbin:self.lastbin].sum()/(n*(n-1))
-                ybc += histo[n1:n2] - back # counts in added runs - back, can be negative!
-                eybc += sqrt(histo[n1:n2]+e2back) # histo counts are >= 0
-                back_b.append(back)
-
-            # yfc[where(yfc<0)] = 0 # only needed if used for poisson std 
-            # ybc[where(ybc<0)] = 0 
-            string_f = [f'{c+1}: {b:.4f}' for c,b in zip(self.grouping[kgroup]['forward'],back_f)]
-            string_b = [f'{c+1}: {b:.4f}' for c,b in zip(self.grouping[kgroup]['backward'],back_b)]
-            string = ' '+', '.join(string_f)+strt0f+' [-] '+', '.join(string_b)+strt0b+' || '
-             
-            return yfc, ybc, eyfc, eybc, string
-        else:
+        if not self.loadfirst:
             return None, None, None, None, ''
-        #-----------------------------------------------------------#
-        # compute and return yfc, ybc, eyfc, eybc                   #
-        # asymmetry computes A, eA if alpha is constant             #
-        # mucomponents computes A, eA if alpha is a fit parameter   #
-        # yc = h - back                                             #
-        # errors eyc = sqrt(h)                                      # 
-        #-----------------------------------------------------------#
-    def slice_for_back_counts(self,krun,kgroup):
+
+        # 'oot' is intentional: the last three characters of '.root'.
+        per_counter_t0 = self.datafile[-3:] in ('bin', 'mdu', 'oot')
+        subtract_background = per_counter_t0 and not self.LEM_back_subt
+
+        self.back_f = zeros(self.numhis)
+        self.back_b = zeros(self.numhis)
+        runs = self._the_runs_[krun]
+
+        def collect_counts(counters, backgrounds):
+            """Sum runs and detectors for one forward/backward group."""
+            counts = zeros(self.histoLength)
+            variance = zeros(self.histoLength)
+            details = []
+            t0_values = []
+
+            for counter in counters:
+                nc = counter + 8 if self.LEM_back_subt else counter
+
+                t0 = self.nt0[counter] if per_counter_t0 else self.nt0[0]
+                first = t0 + self.offset
+                last = first + self.histoLength
+
+                # Add raw histograms over runs before subtracting background.
+                for jrun, run in enumerate(runs):
+                    if jrun == 0:
+                        histo = array(run.get_histo_vector(nc, 1))
+                    else:
+                        histo += array(run.get_histo_vector(nc, 1))
+
+                if subtract_background:
+                    back = mean(histo[self.firstbin:self.lastbin])
+                else:
+                    back = 0.
+
+                signal = histo[first:last]
+                counts += signal - back
+                variance += signal + back
+                backgrounds[counter] = back
+
+                details.append(f'{counter + 1}: {back:.4f}')
+                t0_values.append(str(self.nt0[counter]))
+
+            t0_text = ',t0=' + ','.join(t0_values) if t0_values else ''
+            message = ', '.join(details) + t0_text
+
+            return counts, sqrt(variance), message
+
+        yfc, eyfc, string_f = collect_counts(
+            self.grouping[kgroup]['forward'],
+            self.back_f,
+        )
+        ybc, eybc, string_b = collect_counts(
+            self.grouping[kgroup]['backward'],
+            self.back_b,
+        )
+
+        string = f' {string_f} [-] {string_b} || '
+
+        return yfc, ybc, eyfc, eybc, string
+
+    def single_rebinned_for_back_counts(self,krun,kgroup,tup):
+        """basic method for rebinned single group single run count arrays (background corrected)
+
+        input::
+
+            krun        index
+            kgroup      index
+            tup         start, stop, pack
+        
+        output::
+            
+            yf, yb, eyf, eyb        the corresponding rebinned scounts
+            string                  strings with unbinned backgrounds
         """
-        basic methods for count array slices
+
+        from mujpy.tools.tools import rebin
+
+        start, stop, pack = tup
+        yf, yb, eyf, eyb, string = self.single_for_back_counts(krun,kgroup)
+        x, yf, eyf = rebin(self.time,yf,[start,stop],pack,e=eyf) # x, rebinned time, is generated here
+        _, yb, eyb = rebin(self.time,yb,[start,stop],pack,e=eyb) # time is not used
+        return x, yf, yb, eyf, eyb, string
+
+    def slice_for_back_counts(self,krun,kgroup,tup): 
+        """basic methods for rebinned count array slices (background corrected)
         
         input::
 
-            krun = index in range(len(self._the_runs_)) or -1 for [:len(self._the_runs_)]
-            kgroup = index in range(len(self.groups)) or -1 for [:len(self.groups)]
+            krun        index in range(len(self._the_runs_)) or -1 for [:len(self._the_runs_)]
+            kgroup      index in range(len(self.groups)) or -1 for [:len(self.groups)]
+            tup         range string, start, stop, pack
         
         output::
 
             
-            yf, yb, eyf, eyb        the corresponding slices
+            yf, yb, eyf, eyb        the corresponding rebinned slices
             string                  the collected strings with backgrounds
         
         cases::
@@ -919,58 +925,70 @@ class suite(object):
                           B21 2d: slice(krun,-1)  
         """
 
-        from numpy import array, vstack
-        # krun, kgroup are shorthand, jrun,jgroup are actual run, group indices
-        if krun==-1 and kgroup==-1: # 3d
-            for jrun  in range(self.nruns): # ,run in enumerate(self._the_runs_):
-                if jrun:
-                    string += f'\n{self.runs[jrun]} backgrounds '
-                else:   
-                    string = f'{self.runs[jrun]} backgrounds '
-                for jgroup in range(len(self.groups)):# ,grouping in enumerate(self.grouping):
-                    yforw, ybackw, ey_forw, ey_backw, jstring = self.single_for_back_counts(jrun,jgroup)
-                    string += jstring
-                    if jgroup:
-                        yf, yb = vstack((yf,array([yforw]))), vstack((yb,array([ybackw])))
-                        eyf, eyb = vstack((eyf,array([ey_forw]))), vstack((eyb,array([ey_backw])))
-                    else: # kgroup = 0
-                        yf, yb = array([yforw]), array([ybackw])
-                        eyf, eyb = array([ey_forw]), array([ey_backw])
-                if jrun: 
-                    yfr, ybr  = vstack((yfr,array([yf]))), vstack((ybr,array([yb])))
-                    eyfr, eybr = vstack((eyfr,array([eyf]))),vstack((eybr,array([eyb])))
-                else: # krun = 0
-                    yfr, ybr = array([yf]),array([yb]) # 3rd dimension runs
-                    eyfr, eybr = array([eyf]),array([eyb])
-        elif krun==-1: # 2d
-            for jrun in range(self.nruns): # ,run in enumerate(self._the_runs_):
-                yforw, ybackw, ey_forw, ey_backw, jstring = self.single_for_back_counts(jrun,kgroup)
-                string = f'\n{self.runs[jrun]} backgrounds '+jstring
-                if jrun:
-                    yfr, ybr = vstack((yfr,array([yforw]))), vstack((ybr,array([ybackw])))
-                    eyfr, eybr = vstack((eyfr,array([ey_forw]))), vstack((eybr,array([ey_backw])))
-                else: # krun = 0
-                    yfr, ybr = array([yforw]), array([ybackw])
-                    eyfr, eybr = array([ey_forw]), array([ey_backw])
-        elif kgroup==-1: # 2d
-            for jgroup in range(len(self.groups)): # ,grouping in enumerate(self.grouping):
-                yforw, ybackw, ey_forw, ey_backw, jstring = self.single_for_back_counts(krun,jgroup)
-                if jgroup:
-                    yfr, ybr = vstack((yfr,array([yforw]))), vstack((ybr,array([ybackw])))
-                    eyfr, eybr = vstack((eyfr,array([ey_forw]))), vstack((eybr,array([ey_backw])))
-                    string += jstring
-                else: # jgroup=0
-                    yfr, ybr = array([yforw]), array([ybackw])
-                    eyfr, eybr = array([ey_forw]), array([ey_backw])
-                    string = f'\n  backgrounds '+jstring # {self.runs[krun]}
-        else: # 1d, only bins
-            yfr, ybr, eyfr, eybr, string = self.single_for_back_counts(krun,kgroup)
-        if string[0]=='\n': string = string[1:]
-        return yfr, ybr, eyfr, eybr, string
+        from numpy import asarray
 
-    def asymmetry_single(self,krun,kgroup):
+        all_runs = krun == -1
+        all_groups = kgroup == -1
+
+        run_indices = range(self.nruns) if all_runs else [krun]
+        group_indices = range(len(self.groups)) if all_groups else [kgroup]
+
+        yf_runs, yb_runs, eyf_runs, eyb_runs = [], [], [], []
+        messages = []
+
+        for jrun in run_indices:
+            yf_groups, yb_groups, eyf_groups, eyb_groups = [], [], [], []
+            group_messages = []
+
+            for jgroup in group_indices:
+                (
+                    x,
+                    yforw,
+                    ybackw,
+                    ey_forw,
+                    ey_backw,
+                    jstring,
+                ) = self.single_rebinned_for_back_counts(jrun, jgroup, tup)
+
+                yf_groups.append(yforw)
+                yb_groups.append(ybackw)
+                eyf_groups.append(ey_forw)
+                eyb_groups.append(ey_backw)
+                group_messages.append(jstring)
+
+            yf_runs.append(yf_groups)
+            yb_runs.append(yb_groups)
+            eyf_runs.append(eyf_groups)
+            eyb_runs.append(eyb_groups)
+
+            message = "".join(group_messages)
+
+            if all_runs:
+                message = f"|| {self.runs[jrun]}  backgrounds " + message
+            elif all_groups:
+                message = "||  backgrounds " + message
+
+            messages.append(message)
+
+        # Arrays initially have shape (runs, groups, bins).
+        # Remove only the axes corresponding to an individual selection.
+        selection = (
+            slice(None) if all_runs else 0,
+            slice(None) if all_groups else 0,
+        )
+
+        yfr = asarray(yf_runs)[selection]
+        ybr = asarray(yb_runs)[selection]
+        eyfr = asarray(eyf_runs)[selection]
+        eybr = asarray(eyb_runs)[selection]
+
+        string = "\n".join(messages).removeprefix("\n")
+
+        return x, yfr, ybr, eyfr, eybr, string
+
+    def asymmetry_single(self,krun,kgroup,tup):
         """
-        unbinned asymmetry and errors arrays, with grouping[kgroup]['alpha'] 
+        rebinned time, asymmetry and errors arrays, with grouping[kgroup]['alpha'] 
 
         input::
 
@@ -980,32 +998,38 @@ class suite(object):
                         self.grouping[kgroup]['forward'] and ['backward'] 
                             each contains a list of detector indices i
                                                 ("counter 1" -> i=0)
+            tup         start, stop, pack
 
         outputs:: 
             
+                         with yf, yb, eyf, eyb = single_for_back_counts
+                              _, yF, eyF = tools.rebin(t,yf,...,e=eyf)
+                              x, yB, eyB = tools.rebin(t,yb,...,e=eyb)
+            x            rebinned t
             asymm        asymmetry (yF-alpha*yB)/(yF+alpha*yB)
             asyme        error     2*alpha/(yF+alpha*yB)**2 * sqrt((yB*eyF)**2+(yF*eyB)**2)
-                            both 1 dimensional
+                            
+        x, asymm, asyme are 1 dimensional, rebinned
         """
 
-        from numpy import exp, sqrt, where
+        from numpy import exp, sqrt
+        from mujpy.tools.tools import rebin
 
         if self.loadfirst:
             # print(the_run)
             alpha = self.grouping[kgroup]['alpha']            
-            yf, yb, eyf, eyb, string = self.single_for_back_counts(krun,kgroup)
-            
+            x, yf, yb, eyf, eyb, _ = self.single_rebinned_for_back_counts(krun,kgroup,tup) # _ is string containing backgrounds, unused here
             denominator = (yf + alpha*yb)
-            denominator[where(denominator==0)] = 1 # was 0.1, makes no difference 
+            denominator[denominator==0] = 1 # was 0.1, makes no difference 
             asymm = (yf - alpha*yb) / denominator  # 1d array
             
             #   ey_i in fcn sum_i ((y_i-y_th)/ey_i)**2 cannot be zero, but errexp can
             asyme = 2*alpha/(denominator)**2*sqrt((yb*eyf)**2+(yf*eyb)**2) # RDR
             # asyme = 2/(yb+yf)**2*sqrt((yb*eyf)**2+(yf*eyb)**2) # AS ?!?
-            asyme[where(asyme==0)] = 1 # was 1, no difference on chi2? zero yields inf chi_square 
-            return asymm, asyme
+            asyme[asyme==0] = 1 # was 1, no difference on chi2? zero yields inf chi_square 
+            return x, asymm, asyme
         else:
-            return None, None
+            return None, None, None
         #############################################################
         #  ISIS)         Error evaluation, no backgrounds:          #
         #-----------------------------------------------------------#
@@ -1020,9 +1044,9 @@ class suite(object):
         # for ISIS the PSI formula works with zero background       #
         #############################################################
 
-    def asymmetry_slice(self,krun,kgroup):
+    def asymmetry_slice(self,krun,kgroup,tup):
         """
-        unbinned asymmetry, with -1 index lingo, yields slice <= suite
+        rebinned asymmetry, with -1 index lingo, yields slice <= suite
 
         input::
 
@@ -1030,6 +1054,7 @@ class suite(object):
                             -1 for [:len(self._the_runs_)]
             kgroup      index in range(len(self.groups))
                             -1 for [:len(self.groups)]
+            tup         start, stop, pack
         
         output::
 
@@ -1050,36 +1075,41 @@ class suite(object):
         used by mufitplot and mucomponents
         """
 
-        from numpy import array, vstack
-        if krun==-1 and kgroup==-1: # 3d
-            for jrun in range(self.nruns): #,run in enumerate(self._the_runs_):
-                for jgroup in range(len(self.groups)):
-                    a,e = self.asymmetry_single(jrun,jgroup)
-                    if jgroup:
-                        asy,ase = vstack((asy,a)), vstack((ase,e)) # groups are vstacked in 2nd dimension
-                    else: # kgroup = 0
-                        asy,ase = a,e # 1d dimension bins
-                if jrun:
-                    asymm, asyme  = vstack((asymm,array([asy]))), vstack((asyme,array([ase])))
-                else: # krun=0
-                    asymm, asyme = array([asy]),array([ase]) # 3rd dimension runs
-        elif krun==-1: # 2d
-            for jrun in range(self.nruns): # ,run in enumerate(self._the_runs_):
-                a,e = self.asymmetry_single(jrun,kgroup)
-                if jrun:
-                    asymm, asyme  = vstack((asymm,a)), vstack((asyme,e)) # runs are vstacked in 2nd dimension
-                else: # krun=0
-                    asymm, asyme = a,e # 1nd dimension bins
-        elif kgroup==-1:
-            for jgroup in range(len(self.groups)):
-                a,e = self.asymmetry_single(krun,jgroup)
-                if kgroup:
-                    asymm,asyme = vstack((asymm,a)), vstack((asyme,e)) # groups are vstacked in 2nd dimension
-                else: # kgroup = 0
-                    asymm,asyme = a,e# 1d dimension bins
-        else: # 1d, only bins
-            asymm,asyme = self.asymmetry_single(krun,kgroup)
-        return asymm, asyme
+        from numpy import asarray
+
+        all_runs = krun == -1
+        all_groups = kgroup == -1
+
+        run_indices = range(self.nruns) if all_runs else [krun]
+        group_indices = range(len(self.groups)) if all_groups else [kgroup]
+
+        asymmetry_runs = []
+        error_runs = []
+
+        for jrun in run_indices:
+            asymmetry_groups = []
+            error_groups = []
+
+            for jgroup in group_indices:
+                x, a, e = self.asymmetry_single(jrun, jgroup, tup)
+
+                asymmetry_groups.append(a)
+                error_groups.append(e)
+
+            asymmetry_runs.append(asymmetry_groups)
+            error_runs.append(error_groups)
+
+        # Initially (runs, groups, bins).
+        # Remove only the axes corresponding to an individual selection.
+        selection = (
+            slice(None) if all_runs else 0,
+            slice(None) if all_groups else 0,
+        )
+
+        asymm = asarray(asymmetry_runs)[selection]
+        asyme = asarray(error_runs)[selection]
+
+        return x, asymm, asyme
      
     def single(self):
         """

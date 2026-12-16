@@ -240,7 +240,7 @@ class dashed(object):
                 except:
                     self.log('change["new"] = {} is not a string integer'.format(value))
 
-    def _draw_qt(self, plot_range, rotfreq):
+    def _draw_qt(self, guess, plot_range, rotfreq):
         """required only to display animation with the Qt backend GUI thread"""
 
         from mujpy.mufitplot import mufitplot
@@ -248,11 +248,13 @@ class dashed(object):
         the_plot = mufitplot(
             plot_range,
             self.fit,
+            guess = guess,
             rotating_frame_frequencyMHz=rotfreq,
             plot_out=None,
             fig_fit=self.fig_fit,
         )
         self.fig_fit = the_plot.fig
+        self.plot_data = the_plot.plot_data
         if the_plot.warn_msg:
             overlay = ipyw_warning_dial(title = the_plot.warn_msg[0],
                                 message = the_plot.warn_msg[1])
@@ -318,7 +320,7 @@ class dashed(object):
                 msg = "Remove ';' from model function"
 
         plot_range = self.command_1.children[8].value
-        p, errmsg = derange(plot_range, self.suite.histoLength)
+        p, errmsg = derange(plot_range, self.suite.histoLength-1)
         if errmsg:
             msg += f'\n***************\n* plot range error:\n{errmsg}'
             KO = True
@@ -328,8 +330,13 @@ class dashed(object):
             show_hide_tab(overlay,self.on_modal_display_change,self.tab)                
         return KO
 
-    def do_plot(self):
-        """Invoke mufitplot in agreement with either qt or ipympl backends"""
+    def do_plot(self,guess):
+        """Invoke mufitplot in agreement with either qt or ipympl backends
+
+        input::
+            
+            guess       bool, passed to mufitplot guess=guess 
+        """
 
         from matplotlib import get_backend 
         from matplotlib.pyplot import ioff
@@ -345,11 +352,13 @@ class dashed(object):
                 the_plot = mufitplot(
                         plot_range,
                         self.fit,
+                        guess = guess,
                         rotating_frame_frequencyMHz=rotfreq,
                         plot_out=self.figure_box,
                         fig_fit=self.fig_fit,
                         )
-                self.fig_fit = the_plot.fig
+                self.fig_fit = the_plot.figi
+                self.plot_data = the_plot.plot_data
                 if the_plot.warn_msg:
                     overlay = ipyw_warning_dial(title = the_plot.warn_msg[0],
                                         message = the_plot.warn_msg[1])
@@ -357,7 +366,7 @@ class dashed(object):
         else:
 
             self._qt_dispatcher.submit(
-                        partial(self._draw_qt, plot_range, rotfreq)
+                        partial(self._draw_qt, guess, plot_range, rotfreq)
                         )
 
     def _on_Fit(self,b):
@@ -414,7 +423,8 @@ class dashed(object):
             show_hide_tab(overlay,self.on_modal_display_change,self.tab)
             return
 
-        self.do_plot()
+        guess = False
+        self.do_plot(guess) # 
 
         if self.fit.notconverged:
             title = "Minuit did not converge"
@@ -470,7 +480,7 @@ class dashed(object):
                 show_hide_tab(overlay,self.on_modal_display_change,self.tab)
                 return
             
-            self.do_plot()
+            self.do_plot(guess)
 
     def _on_FFT(self,b):
         """FFT of residues, selected components only"""
@@ -858,7 +868,9 @@ class dashed(object):
             self.build_model_editor_widgets() # builds widgets for this model
         else:
             self.tab.selected_index = 2
-            self.log('>>>>>>>>>>>>>>>> file dashed.json not found')
+            self.log(('>>>>>>>>>>>>>>>> file dashed.json deos not exist'
+                   '\n                  press LF and choose a model'
+                   '\n                  or build one fron the acronym'))
  
     def _on_LF(self,b):
         '''
@@ -1149,7 +1161,7 @@ class dashed(object):
         grp_c = check_multigroup(group,alpha,numhis)
         if isinstance(grp_c, str):
             overlay = ipyw_warning_dial(title = "Watch Group0 syntax",
-                                        message = text)
+                                        message = grp_c)
             show_hide_tab(overlay,self.on_modal_display_change,self.tab)
             return
         grp_calib = [grp_c]
@@ -1267,8 +1279,14 @@ class dashed(object):
                 self.log('Please specify runlist')
                 self.tab.selected_index = 2
         else:
-            self.log('File {} not found'.format(datafile))
-            self.log('paths must be either in startup path and below or absolute')
+            if os.path.isdir(datafile): 
+                self.log((f'{datafile} is a directory, not a datafile.'
+                           '\nForgot to select the prototype datafile?'
+                           '\nPress DL'))
+            else:
+                self.log((f'{datafile} is not a valid path'
+                        '\nclear the path field, press DL and navigate from there'))
+
             self.tab.selected_index = 2
 
     def _on_LG(self,b):
@@ -1328,9 +1346,9 @@ class dashed(object):
         """
 
         if change['new'] == 'flex':
-            self.tab.selected_index = 3  # Passa alla scheda del modal
+            self.tab.selected_index = 3  # Switch to Dialog tan
         elif change['new'] == 'none':
-            self.tab.selected_index = 0  # Torna alla scheda principale
+            self.tab.selected_index = 0  # Go back to Fit tab
 
     def _on_RL_button(self,b):
         """Directly triggers execution without resetting the widget text."""
@@ -1342,12 +1360,42 @@ class dashed(object):
         self.execute_suite_processing(runlist)
 
     def _on_DL(self,b):
-        """ipyw selected prototype data file, written in path widget"""
+        """ipyw selected prototype data file, written in path widget
 
-        import os
+        Attempt to allow creation of new subproject from here.
+        Not fully convincing, rethink.
+        """
+
+        from os.path import join, dirname, isdir, isfile, samefile
+        from os import mkdir, chdir, getcwd
 
         datafile = self.DL_button.value
-        if datafile:
+        if datafile: # if it is empty the path_file dialog was cancelled
+            self.path_value = datafile # is not the file was picked, so it exists
+            if isfile(datafile):
+                datapath = dirname(datafile)
+            else: # dir
+                datapath = datafile # a new datadir has been created
+            # now correct suite __paths__ if different
+            if not hasattr(self,'suite'): # no suite yet
+                startuppath = dirname(datapath) # parent directory of datapath
+                chdir(startuppath) # then suite will create the correct data, fit, csv, cache directories
+                self.log(f'New startuppath is {getcwd()}')
+                self.tab.selected_index = 2
+            elif not samefile(datapath,self.suite.__datapath__): # suite exists 
+                self.suite.__datapath__ = datapath
+                fitdir = join(dirname(datapath),'fit')
+                csvdir = join(dirname(datapath),'csv')
+                cachedir = join(dirname(datapath),'cache')
+                if not os.path.isdir(fitdir):
+                    mkdir(fitdir)
+                if not os.path.isdir(csvdir):
+                    mkdir(csvdir)
+                if not os.path.isdir(cachedir):
+                    mkdir(cachedir)
+                self.suite.__fitdir__ = fitdir
+                self.suite.__csvdir__ = csvdir
+                self.suite.__cachedir__ = cachedir
             self.suite_box.children[2].children[2].value = datafile 
 
     def _on_multigroup(self,change):
@@ -1444,7 +1492,7 @@ class dashed(object):
         from ipywidgets.widgets import Dropdown, FloatText, HBox, VBox, HTML, Box, Image, Textarea
         from ipywidgets.widgets import Tab
         from mujpy.musuite import suite
-        from mujpy._version import __version_tuple__ as version_tup
+        from mujpy._version import __version__ as version
         from mujpy.tools.tools import _available_components_, ipyw_path_file_dial, ValueButton
         from datetime import datetime
         import os
@@ -1573,17 +1621,27 @@ class dashed(object):
 
         self.LG_button.style.button_color = self.suite_button_color
         
-        path_value = self.data_dir if self.test else os.path.join(self.startuppath,'data') if 'suite' not in self.__dir__() else self.suite.__datapath__
+        self.path_value = (
+                self.data_dir if self.test 
+                else os.path.join(self.startuppath,'data') if not hasattr(self,'suite')
+                else self.suite.__datapath__
+                )
+        path_text = Text(value = self.path_value,
+                            placeholder = 'to proto-data-file (enables DL)', 
+                            tooltip = 'path to proto-run/n(from start path\nor absolute',
+                            layout = Layout(width=runs_width[2]),
+                            continuous_update = False)
         self.DL_button = ValueButton(description='DL',
                            tooltip = 'Data file selection',
                            layout = Layout(width=runs_width[0]))
-        DL_modal, self.DL_button =  ipyw_path_file_dial(
-                self.DL_button,self._on_DL,
-                path = path_value,
-                filter_pattern = ['*.bin','*.root','*.mdu','*.nxs'],
-                title = '<b>(1-click select</b>')
-        DL_modal.layout.observe(self.on_modal_display_change, names = 'display')
-        
+        DL_modal, self.DL_button = ipyw_path_file_dial(
+            self.DL_button,
+            self._on_DL,
+            path=lambda: self.path_value,
+            filter_pattern=['*.bin', '*.root', '*.mdu', '*.nxs'],
+            title='<b>1-click select:</b>',
+        )
+        DL_modal.layout.observe(self.on_modal_display_change, names = 'display') # this observes when the dialog display = 'none' again       
 
         #if self.test:
         #    RL_value = '822' if self.test=='GPS' else '3561' if self.test=='LEM' else '126645'
@@ -1605,11 +1663,7 @@ class dashed(object):
                         self.LG_button,
                         Label(value='path',
                             layout=Layout(width=runs_width[1])),
-                        Text(value = path_value,
-                            placeholder = 'to proto-data-file (enables DL)', 
-                            tooltip = 'path to proto-run/n(from start path\nor absolute',
-                            layout = Layout(width=runs_width[2]),
-                            continuous_update = False),
+                        path_text,
                         self.DL_button,
                         Label(value='run list',
                               layout=Layout(width=runs_width[3])),
@@ -1758,7 +1812,10 @@ class dashed(object):
         logo_file = resources.files('mujpy.logo').joinpath("logo.png")
         logo_image = logo_file.read_bytes()
         logo = Box([Image(value=logo_image)],layout=Layout(width='114px',height='100px'))
-        about_text = "mujpy        "+'v'+'.'.join([str(version_tup[k]) for k in range(3)])
+        # mujpy_version = version.split('+') 
+        # mujpy_version[1] = mujpy_version[1][:6]
+        about_text = "mujpy        "+'version '+version.split('+')[0] # mujpy_version[0]
+
         about_text += "\npython μSR data analysis"
         about_text += "\nby R. De Renzi 2017-2026"
         about_text += "\n_________________________________________________"

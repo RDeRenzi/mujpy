@@ -149,6 +149,15 @@ def ps(data, p0=0.0, p1=0.0, inv=False):
 
 # DOCGROUP: musuite tools
 
+from musr2py import MuSR_td_PSI_bin as psiload
+class Psiload(psiload):
+    """ add get_facility() method"""
+
+    def get_facility(self):
+        """PSI"""
+
+        return "PSI" 
+
 def derange(string,vmax,pack=1):
     """
     reads plot, fit, fft ranges string of ``*varargs``
@@ -158,7 +167,8 @@ def derange(string,vmax,pack=1):
     input::
 
         string,     ranges
-        vmax,       for default output
+        vmax,       max stop, for default output
+                    note: for bins max stop is histoLength-1 
 
     ``**kwarg`` = default::
 
@@ -169,8 +179,10 @@ def derange(string,vmax,pack=1):
         x_range,    tuple of integers or floats
                         depending on ``*varargs`` number 
             5:          start, stop, packe, last, packl  # for plot
+                        last > vmax or stop >= last raise ValueError,
             4:          not valid, often a mistake 
             3:          start, stop, pack
+                        last > vmax raise ValueError 
             2:          start, stop (pack is added)
                     default 0,vmax,pack, if checks fail
         errmsg,     string, '' if ok
@@ -198,12 +210,13 @@ def derange(string,vmax,pack=1):
             elif len(x_range)==4: raise ValueError(f'{string}: 4 items, a typo?')
             elif len(x_range)>5: raise ValueError(f'{string}: too many items, a typo?')
             if x_range[0]<0: raise ValueError(f'{string}: start < 0')
-            if x_range[1]<x_range[0]: raise ValueError(f'{string}: start < stop')
+            if x_range[1]<x_range[0]: raise ValueError(f'{string}: start > stop')
             if x_range[2]>(x_range[1]-x_range[0])//2: raise ValueError(f'{string}: pack too large')
-            if x_range[1]>vmax: raise ValueError(f'{string}: exceeds histo length {vmax}')
+            if x_range[1]>vmax: raise ValueError(f'{string}: maximum {vmax} exceeded')
             if len(x_range)==5:
                 if x_range[4]>(x_range[3]-x_range[1])//2: raise (f'{string}: late pack too large')
-                if x_range[3]>vmax: raise (f'{string} exceeds histo lenght {vmax}')
+                if x_range[1]>=x_range[3]: raise (f'{string} not a double range')
+                if x_range[3]>vmax: raise ValueError(f'{string} maximum {vmax} exceeded') 
         except ValueError as e:
             errmsg = str(e)
     return x_range, errmsg # a list of values (int or float as appropriate)
@@ -760,7 +773,7 @@ def check_pardicts(dashboard,groups):
     called only in mufit._dash_load_ (mudashed.build_dashboard_from_widgets checks from widgets) 
     """
 
-    #from numpy import linspace, cos, sin, tan, sinh, cosh, tanh, log, pi, exp, sqrt, real, abs, arctan, array
+    from numpy import array
     if "model_guess" not in dashboard:  return 0,0,0, "Fatal, missing model_guess in dashboard"  
     model = dashboard["model_guess"]
     model_pardicts = [pardict for component in model for pardict in component['pardicts'] if pardict['flag'] in ['~','!']]
@@ -772,27 +785,27 @@ def check_pardicts(dashboard,groups):
 
     # local fits min_pars coincide with non '=' model parameters 
     if 'globpardicts_guess' in dashboard:
-        if len(self.suite.groups)>1: # expect at least one function_multi
+        if len(groups)>1: # expect at least one function_multi
             function_multi_in_model = [
                     'function_multi' in pardict.keys() 
-                    for component in self.dashboard['model_guess'] 
+                    for component in dashboard['model_guess'] 
                     for pardict in component['pardicts']
                     ]
             if not any(function_multi_in_model):
                 error = ('Global fit with more groups\nNo ";" in model functions(')
                 return -1,-1,-1, error
             else:
-                for component in self.dashboard['model_guess']:
+                for component in dashboard['model_guess']:
                     for pardict in component['pardicts']:
                         if 'function_multi' in pardict.keys(): 
-                            if len(self.suite.groups)!=len(pardict['function_multi']):
+                            if len(groups)!=len(pardict['function_multi']):
                                 error += ('Global fit, model {component["name"]} {pardict["name"]}\nLess functions than groups')
                                 return -1,-1,-1, error
 
         else:
             hash_in_globpardicts = [
                     pardict['flag']=='#' 
-                    for pardict in self.dashboard["globpardicts_guess"]
+                    for pardict in dashboard["globpardicts_guess"]
                     ]
             if not any(hash_in_globpardicts):
                 error += ('++++ Check C1 global parameters:\nsingle group and no hash flags')
@@ -1115,7 +1128,6 @@ def int2_method_key(dashboard,the_model,nruns):
     function = [pardict['function'] for component in model_guess for pardict in component['pardicts']]
     for k in range(len(model_guess)):  # scan the model
         name = model_guess[k]['name']
-        # print('name = {}, model = {}'.format(name,self._the_model_))
         is_al = name=='al'
         bndmthd = None if is_al else the_model.__getattribute__(name) 
 
@@ -2030,7 +2042,7 @@ def mixer(t, y, f0, e=None):
     n = y.shape[-1]
 
     if t.size != n:
-        raise ValueError("t must contain one time value per last-axis sample")
+        raise ValueError(f"t, shape {t.shape} must be equal to y.shape[-1], {n}")
 
     nfft = 2 * n
     mixed = 2 * y * cos(2 * pi * f0 * t)
@@ -2148,48 +2160,166 @@ def rshp(y):
     
     Used in mufitplot, mucomponents
     '''
-
-    if len(y.shape)==3:
-        n0,n1 = (y.shape[0]*y.shape[1], y.shape[2]) 
-        y_out = y.reshape((n0,n1)).squeeze()
-    else:
-        y_out = y.squeeze()
-    return y_out
-
-# DOCGROUP: mucomponents tools
-
-def set_alpha(pars,nrun,ngroup):
-    """
-    returns np.array of alpha values from Minuit pars, to multiply mumodel._yb_ and produce mumodel._asymmetry_
-
-    input:: 
-
-        pars,   minuit parameters of an al.... multi(run, group, both)  fit
-        nrun,   number of runs in slice
-        ngroup, number of groups in slice
+def rshp(y):
+    """Convert suite arrays to plot shape, combining runs and groups.
 
     output::
 
-       alphs, array, outer mumodel._asymmetry_ dimensions
+        y    reshaped and squeezed
+                    (remove singleton dimensions) 
 
-    Used in mucomponents
+        suite array are 3d 2d or 1d
+        plot must be 1d, for static plot
+                 2d, for anim
+    
+    Used in mufitplot, mucomponents
     """
 
-    from numpy import array, kron, ones, newaxis
-    #alpha = pars[0:ngroup] # expects an many al parameters as the number of detector groups
-    # is converted into numy array that allows direct numpy multiplication with the backward yb array 
-    # to produce an array of the same shape as yb
-    #return kron(ones((nrun,1)),kron(alpha,ones((1,1))))[:,:,newaxis]
-    #print('tools set_alpha pars =  {}'.format(pars))
-    if (nrun,ngroup) == (1,1): # 1d
-        return array([pars[0]])
-    elif nrun == 1: # 2d
-        return array([[pars[k]] for k in range(ngroup)])
-    elif ngroup == 1: # 2d
-        return array([[pars[0]] for k in range(nrun)])
-    else: # 3d
-        alpha = array([[[pars[k]] for k in range(ngroup)] for kr in range(nrun)])
+    if y.ndim == 3:
+        y = y.reshape(-1, y.shape[-1])
+    return y.squeeze()
+
+# DOCGROUP: generic tools
+
+def format_floats(data, fmt=".2f"):
+    if isinstance(data, list):
+        return [format_floats(item, fmt) for item in data]
+    return f"{data:{fmt}}" 
+
+def format_np(data):
+    from numpy import array2string
+    return array2string(data, formatter={"float_kind": lambda x: f"{x:.2f}"})
+
+# DOCGROUP: mucomponents tools
+
+def set_alpha(pars,slice_nrun,slice_ngroup): # (alphas,_slice_nruns_,_slice_ngroups_,nruns,ngroups)
+    """
+    returns array of alpha values for mufit (Minuit pars, or suite.groups[:]['alpha'], depending on calib)
+
+    input:: 
+
+        pars,           alpha or whole Minuit parameters, 
+                        if len(pars) > ngroup: # calib fit
+                            Minuit pars in alxxyy multi-run, -group, -both fit
+                            (al is global)
+                        else: # non-calib fit
+                            suite.groups[:]['alpha']
+        slice_nrun,     number of runs in slice
+        slice_ngroup,   number of groups in slice
+
+    output::
+
+       _alpha,           where _alpha.shape[0] == mumodel._asymmetry_.shape[0]
+
+    Used in mumodel, so that alpha * yb preserves yf, yb shapes
+    """
+
+## SYNOPSIS: the conditionals works for both mufit and mufitplot
+#
+#   works for both first ngroup al minuit parameters, and ngroup suite.groups[:]['alpha'] 
+#
+##      (slice_nruns, slice_ngroups)
+## A1    (1,1)   _alpha_plot is == A1*  same 1d
+## A20   (1,ngroups)            == A21 mufit is 1d, ngroups > _slice_ngroups -> mufitplot is 2d group
+## A21   (1,ngroups)            == A21* same 2d group
+## B1    (nruns,1)              == A1  mufit ia 1d, nruns > _slice_nruns -> mufitplot is 2d run 
+## B20   (nruns,ngroups)        == B21 mufit is 2d run, nruns > slice ,ngroups > slice -> mufitplot is 3d
+## B21   (nruns,ngroups)        == B21* same 3d
+## C1    (nruns,1)              == C1*  same 2d run
+## C2    (nruns,ngroups)        == C2*  same 3d
+# possible to use it also in mufiplot? 
+#   alpha is either a list of group alphas (for non calib) or the lastfits list of lists of parameter values (for calib)
+# original works for mufit based on slice_nrun, slice_ngroup
+
+    from numpy import array 
+
+    if (slice_nrun,slice_ngroup) == (1,1): # 1d - mufit: A1,A20,B1,B20, slices (1,1); mufitplot: A1, single al slice (1,1)
+        return array([pars[0]]) # always a 1d asymmetry
+
+    elif slice_nrun == 1: # 2d group - mufit: A21, B21 slices = (1,ngroup),(1,n); mufiplot: A21, A20, slices is (1,n),(1,1) same al
+        return array([[pars[k]] for k in range(slice_ngroup)]) # always a 2d asymmetry with ngroup alphas
+    
+    elif slice_ngroup == 1: # 2d run - mufit: C1 slices is (n,1); mufitplot: C1, B1 slices ia (n,1), (1,1)
+        return array([
+            [pars[0]] for k in range(slice_nrun)
+            ]) # in C1 nrun>1 but al is global, in B1 (local) nrun == 1, in both cases they do not depend on k
+    
+    else: # 3d - mufit: C2; mufitplot: C2, B21, B20
+        alpha = array([
+            [ [pars[k]] for k in range(slice_ngroup)
+            ] for kr in range(slice_nrun)
+            ]) # in C2 al are global, local in B20, B21, in both cases they do not depend on kr
         return alpha 
+
+def set_alpha_plot(pars,nrun,ngroup,glob=False): # (alphas,_slice_nruns_,_slice_ngroups_,nruns,ngroups)
+    """
+    returns array of alpha values for mufitplot (Minuit pars, or suite.groups[:]['alpha'], depending on calib)
+
+    input:: 
+
+        pars,           if calib 
+                            lastfits list of lists of parameters 
+                            from alxxyy multi-run, -group, -both fit
+                        else # non-calib fit
+                            reproduce the same from suite.groups[:]['alpha']
+                            [[alpha[k]] for j in range(nr) for k in range(ng)] A1, B1, A20, B20
+                            [[alpha[k] for k in range[ng]]] A21, C1, C2
+                            [[alpha[k] for k in range[ng]] for j in range(nr)] B21 
+        nrun,           number of runs in suite
+        ngroup,         number of groups in suite
+        glob            False (A1, A20, B1, B20) 
+                        True (A21, B21, C1, C2) 
+
+    output::
+
+       _alpha,           where _alpha.shape[0] == mumodel._asymmetry_.shape[0]
+
+    Used in mumodel, so that alpha * yb preserves yf, yb shapes
+    """
+
+## SYNOPSIS: the conditionals works for both mufit and mufitplot
+#
+#   works for both first ngroup al minuit parameters, and ngroup suite.groups[:]['alpha'] 
+#
+##      (slice_nruns, slice_ngroups)
+## A1    (1,1)   _alpha_plot is == A1*  same 1d
+## A20   (1,ngroups)            == A21 mufit is 1d, ngroups > _slice_ngroups -> mufitplot is 2d group
+## A21   (1,ngroups)            == A21* same 2d group
+## B1    (nruns,1)              == A1  mufit ia 1d, nruns > _slice_nruns -> mufitplot is 2d run 
+## B20   (nruns,ngroups)        == B21 mufit is 2d run, nruns > slice ,ngroups > slice -> mufitplot is 3d
+## B21   (nruns,ngroups)        == B21* same 3d
+## C1    (nruns,1)              == C1*  same 2d run
+## C2    (nruns,ngroups)        == C2*  same 3d
+# now for calib A1, ... ,C2  shape must be
+# A1 a scalar, p[0,0], otherwise the array of the following lists: (nr,ng)==(1,1) non global len(pars)==1
+# A20, B1, B20 [[p[0]] for p in pars] ng, nr, nr*ng fits, shape (ng,1), (nr,1), (nr,ng)  (nr,ng) == (1,ng) or (nr,1) or (nr,ng) len(pars)>1
+# B21 [[p[k]] for p in pars for k in range(ng)] nr fits, shape (nr*ng,1) (nr,ng) len(pars)>1
+# A21, C1, C2 [[pars[0,k]] for j in range(nr) for k in range(ng)] 1 fit -> only lastfits[0], shape (nr*ng,1), (1,ng),(nr,1),(nr,ng) global len(pars)==1
+# now for non calib, call a = [[suite.groups[k]['alpha']] for k in range(ng)] (notice extra []) shape must be
+# A1 alphas[0.0], scalar OK len(alphas) == 1
+# A20 [[a] for a in alphas] ng fits, shape (ng,1) len(alphas)>1
+# A21 [[a] for a in alphas] single fit, shape (ng,1) len(alphas)>1
+# B1 [[alphas[0]] for k in range(nr)] nr fits, shape (nr,1) len(alphas)==1
+# C1 [[alphas[0]] for k in range(nr)] single fit, shape (nr,1) len(alphas)==1
+# B20 [[a] for k in range(nr) for a in alphas] nr*ng fits, shape (nr*ng,1) len(alphas)>1
+# B21 [[a] for k in range(nr) for a in alphas] nr fits, shape (nr*ng,1) len(alphas)>1
+# C2 [[a] for k in range(nr) for a in alphas] 1 fit, shape (nr*ng,1) len(alphas)>1
+# works if caller reproduces minimal pars:
+# A1, B1, A20, B20 [[alpha[k]] for j in range(nr) for k in range(ng)]
+# A21, C1, C2 [[alpha[k] for k in range[ng]]] 
+# B21 [[alpha[k] for k in range[ng]] for j in range(nr)]
+    from numpy import array
+
+    if glob:
+        if len(pars)>1: # B21
+            return array([[p[k]] for p in pars for k in range(ngroup)])
+        else: # A21, C1, C2
+            return array([[pars[0][k]] for j in range(nrun) for k in range(ngroup)])
+    else:
+        if len(pars)>1: # A20, B1, B20
+            return array([[p[0]] for p in pars])
+        else: # A1
+            return array(pars[0][0])
 
 def translate(lmin,function_in):
     """
@@ -2565,10 +2695,10 @@ def widg2pardicts(global_box):
         no_name = [j for j,nam in enumerate(names) if nam=='']
         if no_name:
             return pardicts, 0, "\n".join([f"global parameter {j+npar[k]}: empty name" for j in no_name])
-        values.extend([
-                float(parw.children[2].value.replace(',','.')) 
-                for parw in parwidgs
-                ])
+        v_strings = [parw.children[2].value for parw in parwidgs]
+        list_float_val = [aeval(vs) if vs[0]=='[' else [aeval(vs.replace(',','.'))] 
+                 for vs in v_strings]
+        values.extend([v[0] for v in list_float_val])
     # check across two columns
     duplicate_name = {nam for nam in names if names.count(nam)>1}
     if duplicate_name: 
@@ -3180,6 +3310,7 @@ def rebin(x,y,strstp,pack,e=None):
 import os
 from ipywidgets import VBox, HBox, Layout, Button, HTML, Text, Select, Label, RadioButtons
 from traitlets import Any, Bool
+# there are import redundances below!
 
 class ValueButton(Button):
     """defines an ipywidget Button with a .value attached"""
@@ -3401,10 +3532,11 @@ def ipyw_path_file_dial(target_button, callback, path=None, filter_pattern=None,
     """
 
     from mujpy.tools.tools import create_overlay_layout, create_dialog_box_layout
-    if path is None:
-        current_dir = os.getcwd()
-    else:
-        current_dir = os.path.abspath(path)
+    def resolve_path():
+        value = path() if callable(path) else path
+        return os.path.abspath(value if value is not None else os.getcwd())
+
+    current_dir = resolve_path()
         
     if filter_pattern: # if not None make sure it is a list
         if not isinstance(filter_pattern,list): filter_pattern = [filter_pattern]
@@ -3422,25 +3554,31 @@ def ipyw_path_file_dial(target_button, callback, path=None, filter_pattern=None,
     hspacer = Label(' ',layout={'width':'25%','height':'16pt'})
     close_btn = Button(description="Cancel", layout=Layout(align_self='flex-end', margin='10px 0 0 0'))
     close_btn.style.button_color = '#c0b1ab'
-    
-    modal_content = VBox([title_html,file_list_widget,HBox([warn_html,hspacer,close_btn])], layout=create_dialog_box_layout())
-    #                     Layout(
-    #    padding='20px', border='1px solid #ccc', box_shadow='0px 4px 15px rgba(0,0,0,0.3)',
-    #    border_radius='4px', width='560px', background_color='white'
-    #))
+    from ipywidgets import Text
+    from html import escape
+
+    folder_name = Text(
+        placeholder='New directory name',
+        layout=Layout(width='70%'),
+    )
+    create_btn = Button(description='Create directory')
+    folder_controls = HBox([folder_name, create_btn])   
+    modal_content = VBox(
+            [
+                title_html,
+                file_list_widget,
+                folder_controls,
+                HBox([warn_html, hspacer, close_btn]),
+            ],
+            layout=create_dialog_box_layout(),
+            )
     
     modal_overlay = VBox([modal_content], layout=create_overlay_layout())
-    #                     Layout(
-    #    position='absolute', left='0', top='0',#, right='0', bottom='0',
-    #    background_color='rgba(0, 0, 0, 0.5)', justify_content='center', align_items='flex-start',
-    #    display='none', z_index='9999'
-    #))
-    
-    #open_button = Button(description="Load", button_style='primary')
-    
+   
     state = {
         'current_dir': current_dir,
-        'ignore_observe': False  # Flag per evitare loop durante il ripopolamento della lista
+        'initial_dir': current_dir,
+        'ignore_observe': False,  # Flag per evitare loop durante il ripopolamento della lista
     }
 
     def populate_list():
@@ -3476,6 +3614,33 @@ def ipyw_path_file_dial(target_button, callback, path=None, filter_pattern=None,
         title_html.value = f"<small>Path: <b style='color:#2196F3;'>{state['current_dir']}</b></small>"
         state['ignore_observe'] = False
 
+    def create_directory(button):
+        name = folder_name.value.strip()
+
+        # Accept a single directory name inside the current directory.
+        if (
+            not name
+            or name in {'.', '..'}
+            or os.path.basename(name) != name
+        ):
+            warn_html.value = 'Please enter a single directory name.'
+            return
+
+        destination = os.path.join(state['current_dir'], name)
+
+        try:
+            os.mkdir(destination)
+        except OSError as exc:
+            warn_html.value = escape(str(exc))
+            return
+
+        state['current_dir'] = destination
+        folder_name.value = ''
+        warn_html.value = f'{title} &nbsp;'
+        populate_list()
+
+    create_btn.on_click(create_directory)
+
     def handle_selection_change(change):
         """Loads or selects folder on single click"""
         if state['ignore_observe']:
@@ -3506,8 +3671,19 @@ def ipyw_path_file_dial(target_button, callback, path=None, filter_pattern=None,
     # Sfrutta l'observe sul valore nativo, incredibilmente robusto ed esente da latenze JavaScript
     file_list_widget.observe(handle_selection_change, names='value')
     
-    target_button.on_click(lambda b: [populate_list(), setattr(modal_overlay.layout, 'display', 'flex')])
+    def open_dialog(button):
+        initial_dir = resolve_path()
+
+        if initial_dir != state['initial_dir']:
+            state['initial_dir'] = initial_dir
+            state['current_dir'] = initial_dir
+
+        populate_list()
+        modal_overlay.layout.display = 'flex'
+
+    target_button.on_click(open_dialog)
     close_btn.on_click(lambda b: [callback(b), setattr(modal_overlay.layout, 'display', 'none')])
+
     
     return modal_overlay, target_button
 

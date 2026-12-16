@@ -29,7 +29,6 @@ class QtDispatcher(QtCore.QObject):
     @QtCore.pyqtSlot(object)
     def _execute(self, callback):
         if self._log is None:
-    
             try:
                 self._run_and_focus(callback)
             except Exception:
@@ -55,6 +54,9 @@ class QtDispatcher(QtCore.QObject):
 
         fig = callback()
         canvas = getattr(fig, "canvas", None)
+        if canvas is not None:
+            canvas.draw()
+            canvas.flush_events()
         manager = getattr(canvas, "manager", None)
         window = getattr(manager, "window", None)
 

@@ -164,8 +164,13 @@ def set_fig(num,nrow,ncol,title,**kwargs):
     """
 
     import matplotlib.pyplot as P
-    fig,ax = P.subplots(nrow, ncol, num = num, **kwargs)
-    fig.canvas.manager.set_window_title(title)
+    if P.fignum_exists(num):  # True or False 
+        fig = P.figure(num, clear=True) 
+        for ax in fig.axes:
+            ax.clear
+    else:
+        fig,ax = P.subplots(nrow, ncol, num = num, **kwargs)
+        fig.canvas.manager.set_window_title(title)
     return fig, ax  
 
 def set_single_fit(out,fig,model,early_late,data,group,run_title,chi_dof,data_late,chi_dof_late,rrf=0,rf_factor=1):#,canvas=None):
@@ -282,7 +287,7 @@ def set_single_fit(out,fig,model,early_late,data,group,run_title,chi_dof,data_la
         string = r'$\nu_R=$'+'{:.1f}MHz   '.format(rrf)
         P.suptitle(string+run_title[0],x=-0.125,ha='right')
     else:
-        P.suptitle(run_title)                           
+        P.suptitle(run_title[0])                           
 
     if out is not None:  # ipympl; Qt receives out=None
         from IPython.display import display

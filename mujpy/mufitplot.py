@@ -125,7 +125,7 @@ class mufitplot(object):
 
         Rot frame::
 
-            suite.asymmetry_slice(-1,-1) reloads unbinned data 
+            model._asymmetry_(-1,-1) reloads unbinned data 
             tools.mixer, with scipy.special.erf filter, transforms to
                 rrf_y, rrf_e    
             later rebinned with their fit functions 
@@ -180,24 +180,24 @@ class mufitplot(object):
         # needs the same with the fit alphas for calib
         # rebin_plot uses fit alphas but rebins!
         # model._ asymmetry_plot uses rebin_plot, 
-        # suite.asymmetry_slice(-1,-1) uses grp alpha (rewritten after fit, should be ok)
-        a,ea = self.suite.asymmetry_slice(-1,-1) # unbinned slices, 
-                                                 # ok for calib (uses suite.grouping alphas!) 
+        # model._rebin_ does not work for B20 because _y_ is rshp and self._alpha is not 
+        self.model._rebin_((0,self.suite.histoLength,1),self.lastfits) # loads start stop pack into model and loads _x_, _y_, _e_ 
+                                                                       # linked in mufitplot as self.model._x_ == t, self.model._y_, self.model._e_
+        # a,ea = self.model._asymmetry_slice(-1,-1,) # unbinned slices, 
 
         if self.rotating_frame_frequencyMHz: 
         # preload unbinned rotating frame data in self.rrf_y self.rrf_e
         # all other rrf frames obtained by rebinning rrf_y, rrf_e
             # new mixer, t ia always 1d, broadcast is implicit in the masking
-            a_rrf, e_rrf, f_cut = mixer(t,a,
+            a_rrf, e_rrf, f_cut = mixer(t,rshp(self.model._y_),
                                  self.rotating_frame_frequencyMHz,
-                                 e = ea) # self.model._a_ -> a (del this note)
+                                 e = rshp(self.model._e_)) # self.model._a_ -> a (del this note)
             self.rrf_y, self.rrf_e = self._plot_shape(a_rrf),self._plot_shape(e_rrf)
             # self.rrf_y, self.rrf_e are rotating frame unbinned data, stds
         
             rf_factor = 4*(t[1]-t[0])*f_cut
-            self.log(f'debug rf_factor {rf_factor}')
 
-        fittup,errmsg = derange(self.dashboard["fit_range"],self.suite.histoLength)# range as tuple
+        fittup,errmsg = derange(self.dashboard["fit_range"],self.suite.histoLength-1)# range as tuple
         if errmsg: # errmgs comes only from script, mudashed checks in mufit
             self.log(errmsg,' **** wrong "fit_range" in json')
         fittup = fittup if len(fittup) == 3 else (fittup[0],fittup[1],1) # if pack is missing, does not happen with mudashed generated dashboard
@@ -208,7 +208,11 @@ class mufitplot(object):
         # t_fit,y_fit,ey_fit,f_fit  #
         #############################
         nu_fit, f_fit, chi_fit = self.chi(fittup) # fit ndof, f, chi2 & rebins self.model._x_, self.model._y_, self.model._e_
-        t_fit,y_fit,ey_fit = rshp(self.model._x_), rshp(self.model._y_), rshp(self.model._e_) # for dy_fit = (y_fit-y_fit)/ey_fit
+        t_fit, y_fit, ey_fit, f_fit = (rshp(self.model._x_),
+                                       rshp(self.model._y_),
+                                       rshp(self.model._e_),
+                                       rshp(f_fit)
+                                       ) # for dy_fit = (y_fit-y_fit)/ey_fit
 
         if self.rotating_frame_frequencyMHz:
             # get y_fit ey_fit instead by rebinnin the altready transformed unbinned rrf a, e
@@ -224,7 +228,7 @@ class mufitplot(object):
             f_fit, _, _ = mixer(t_fit, f_fit, self.rotating_frame_frequencyMHz)
             f_fit = self._plot_shape(f_fit) # rrf fit function                   # fit in rot frame
 
-        plottup,errmsg = derange(plot_range,self.suite.histoLength)
+        plottup,errmsg = derange(plot_range,self.suite.histoLength-1)
         if errmsg:
             plottup = fittup
             errmsg += '\nUsed fit range instead\nSwitch manually to Log tab'
@@ -242,17 +246,20 @@ class mufitplot(object):
             lattup = (stop,last,packlate)
             _, f_late_res, _  = self.chi(lattup) # load rebinned rshp(self.model._x_), rshp(self.model._y_), rshp(self.model._e_)
             # f_late_res for calculating residues on data points 
-            t_late,y_late,ey_late = rshp(self.model._x_), rshp(self.model._y_), rshp(self.model._e_) # rebinned late data slice         
+            t_late,y_late,ey_late, f_late_res = (rshp(self.model._x_),
+                                                 rshp(self.model._y_),
+                                                 rshp(self.model._e_),
+                                                 rshp(f_late_res)
+                                                 ) # rebinned late data slice         
 
             # tfl,fl for late plot curve
             # same for denser plotting curve function, stats and data don't matter
             packfit = int(packlate/2)
             fltup = (stop, last, packfit)
             _,fl,_ = self.chi(fltup)
-            tfl = rshp(self.model._x_)
+            tfl, fl = rshp(self.model._x_), rshp(fl)
             
             #plotfit = (start, stop, packfit)
-            #_, fl, _ = self.chi(plotfit) # fl for plotting function  
             if self.rotating_frame_frequencyMHz: # (t_late,y_late,f_late_res,ey_late) the last three must be transformed to rrf
                 _,y_late,ey_late = rebin(
                         self.suite.time,
@@ -272,13 +279,21 @@ class mufitplot(object):
             # redo the same with the original fit binning fit_pack, only for histo and chi2
             ratio = (fit_stop-stop+1)/(fit_stop-fit_start+1)
             nu_fit_late, f_fit_late, chi_fit_late = self.chi(fitlattup,ratio=ratio) # chi(t_fit_late,y_fit_late,ey_fit_late,pars)
-            t_fit_late,y_fit_late,ey_fit_late = rshp(self.model._x_),rshp(self.model._y_),rshp(self.model._e_)        
+            t_fit_late, y_fit_late, ey_fit_late, f_fit_late = (rshp(self.model._x_),
+                                                               rshp(self.model._y_),
+                                                               rshp(self.model._e_),
+                                                               rshp(f_fit_late)
+                                                               )
 
             # same approx early stats, f, data (needed for residues)
             fiteartup = (start,stop,fit_pack)
             ratio = (start-stop+1)/(fit_stop-fit_start+1)
             nu_fit_early, f_fit_early, chi_fit_early = self.chi(fiteartup,ratio=ratio) #chi(t_fit_early,y_fit_early,ey_fit_early,pars)
-            t_fit_early,y_fit_early,ey_fit_early = rshp(self.model._x_), rshp(self.model._y_), rshp(self.model._e_) 
+            t_fit_early, y_fit_early, ey_fit_early, f_fit_early = (rshp(self.model._x_),
+                                                                   rshp(self.model._y_), 
+                                                                   rshp(self.model._e_),
+                                                                   rshp(f_fit_early)
+                                                                   )
 #            
 #            # single slices as in fit 
 #            if self.rotating_frame_frequencyMHz:
@@ -303,13 +318,19 @@ class mufitplot(object):
         #############################################################
         # the following serve both for full range and for early range
         #############################################################
-        nu_early,f_res, chi_early = self.chi(plottup[:3]) # chi(t,None,None,pars)
-        t,y,ey = rshp(self.model._x_), rshp(self.model._y_), rshp(self.model._e_) 
+        nu_early, f_res, chi_early = self.chi(plottup[:3]) # chi(t,None,None,pars)
+        t, y, ey, f_res = (rshp(self.model._x_),
+                           rshp(self.model._y_),
+                           rshp(self.model._e_),
+                           rshp(f_res)
+                           )
 
-        packfit =  int(pack/2)
+        packfit =  pack if pack==1 else int(pack/2)
         plotftup = (start, stop,packfit)
         _,f,_ = self.chi(plotftup)
-        tf = rshp(self.model._x_) # self.chi does rebin(self.suite.time,asymm,[start,stop],packfit,e=asyme) 
+        tf, f = (rshp(self.model._x_),
+                 rshp(f)
+                 )# self.chi does rebin(self.suite.time,asymm,[start,stop],packfit,e=asyme) 
 #        else:
         if self.rotating_frame_frequencyMHz: # (t,y,f_res,ey) the last three must be transformed to rrf
                                              # (tf,f) non rebinned, the last must be transformed to rrf
@@ -342,6 +363,9 @@ class mufitplot(object):
                                                 # good for double range early and for single range
                                                 # tf f  same but half pack for fit
                                                 # dy_fit from original fitfull range
+
+        self.plot_data = [t,y,ey,tf,f] # for manual exports and comparison
+
         nu_fit = nu_fit if not self.rotating_frame_frequencyMHz else (
                             nu_fit*sqrt(rf_factor)*4)
         #print(f'nu_fit = {nu_fit:.1f}')
@@ -415,48 +439,85 @@ class mufitplot(object):
 
         valid for estimated partial values in early_late plots 
         """
-        
+
         from mujpy.tools.tools import rshp
 
-        self.model._rebin_plot_(tup,self.lastfits) # reloads start stop pack into mumodel and reloads _x_, _y_, _e_ which are linked 
-        #print('mufitplot chi after _rebin_plot_ self.model._y_.shape {}'.format(self.model._y_.shape))
-        #   in mufitplot as self.model._x_, self.model._y_, self.model._e_
-        # now also calib is rebinned
-        f = rshp(self.model._add_plot_(self.model._x_,self.lastfits)) # self.model._add_plain/_add_calib_
-        #print('mufitplot chi after _add_plot_ self.model._y_.shape {}'.format(self.model._y_.shape))
-        #print('chi f.shape = {}'.format(f.shape))
-        A1,A20,A21,B1,B20,B21,C1,C2 = self.fit_types()
-        n_runs, n_groups = self.suite.nruns, len(self.suite.groups) # suite dimensions
-        nfit = self.lastfit.nfit 
-        # ratio must be the fraction (this-stop-this-start+1)/(last-start+1)
-        nfit = nfit if not ratio else nfit*ratio # estimated contribution
+        # Reload plotting data for the requested range and packing, already squeezed
+        self.model._rebin_(tup, self.lastfits)
 
-        if A1: # 1d yin and f, par is a simple list
-            ndof = self.model._y_.size - nfit # degrees of freedom 
-            # chi2 = self.fit.lastfit.fval/ndof
-            chi2_r = (((self.model._y_-f)/self.model._e_)**2).sum()/ndof # exact
-        elif A21: # 2d yin and f, par is a list
-            n_groups = f.shape[0]
-            ndof = self.model._y_.shape[-1] - nfit/n_groups # approximate
-            chi2_r = []
-            for kgroup in range(n_groups):
-                chi2 = (((self.model._y_[kgroup,:]-f[kgroup,:])/self.model._e_[kgroup,:])**2).sum()/ndof
-                chi2_r.append(chi2) # list of n_groups approximate chi2_r
-        elif A20 or B1: # suite 2d yin and f, par is a list of lists
-            ndof = self.model._y_.shape[-1] - nfit # exact, all equal
-            chi2_r = []
-            for k in range(len(self.lastfits)): # either ngroups (A20) or nruns (B1) or 1 (C1)
-                chi2 = (((self.model._y_[k,:]-f[k,:])/self.model._e_[k,:])**2).sum()/ndof
-                chi2_r.append(chi2) # list of n_groups/n_runs exact chi2_r
-        else: # if B20 or B21 or C1 or C2: # 3d yin and f, par is a list of lists 
-            nfit = nfit if B20 else self.lastfit.nfit/n_groups if B21 else nfit/(n_runs*n_groups)
-            ndof = self.model._y_.shape[-1] - nfit
-            chi2_r = []
-            for krun in range(n_runs):
-                for kgroup in range(n_groups):
-                    chisquare = (((self.model._y_[krun*n_groups+kgroup,:]-f[krun*n_groups+kgroup,:])/self.model._e_[krun*n_groups+kgroup,:])**2).sum()/ndof
-                    chi2_r.append(chisquare)
-        return ndof, f, chi2_r
+        y = self.model._y_
+        e = self.model._e_
+        f = self.model._add_plot_(self.model._x_, self.lastfits) # _add_plot_ provides the right shape
+
+        A1, A20, A21, B1, B20, B21, C1, C2 = self.fit_types()
+        n_runs = self.suite.nruns
+        n_groups = len(self.suite.groups)
+
+        nfit = self.lastfit.nfit
+        if ratio:
+            nfit *= ratio
+
+        # Effective parameter count allocated to each plotted curve.
+        if A21:
+            parameters_per_curve = nfit / f.shape[0]
+        elif B21:
+            parameters_per_curve = self.lastfit.nfit / n_groups
+        elif C1 or C2:
+            parameters_per_curve = nfit / (n_runs * n_groups)
+        else:  # A1, A20, B1, B20: independent fits
+            parameters_per_curve = nfit
+
+        ndata = y.size if A1 else y.shape[-1]
+        ndof = ndata - parameters_per_curve
+
+        squared_residuals = ((y - f) / e)**2
+
+        if A1:
+            chi2_r = squared_residuals.sum() / ndof
+        else:
+            chi_per_curve = squared_residuals.sum(axis=-1) / ndof
+            if chi_per_curve.ndim != 1:
+                raise ValueError(
+                    f"Expected one chi-square per curve; "
+                    f"residuals shape={squared_residuals.shape}, "
+                    f"result shape={chi_per_curve.shape}, "
+                    f"ndof={ndof}"
+                )
+
+            chi2_r = chi_per_curve.tolist()
+
+        return ndof, f, chi2_r        
+
+ 
+        # ratio must be the fraction (this-stop-this-start+1)/(last-start+1)
+#        nfit = nfit if not ratio else nfit*ratio # estimated contribution
+#
+#        if A1: # 1d yin and f, par is a simple list
+#            ndof = self.model._y_.size - nfit # degrees of freedom 
+#            # chi2 = self.fit.lastfit.fval/ndof
+#            chi2_r = (((self.model._y_-f)/self.model._e_)**2).sum()/ndof # exact
+#        elif A21: # 2d yin and f, par is a list
+#            n_groups = f.shape[0]
+#            ndof = self.model._y_.shape[-1] - nfit/n_groups # approximate
+#            chi2_r = []
+#            for kgroup in range(n_groups):
+#                chi2 = (((self.model._y_[kgroup,:]-f[kgroup,:])/self.model._e_[kgroup,:])**2).sum()/ndof
+#                chi2_r.append(chi2) # list of n_groups approximate chi2_r
+#        elif A20 or B1: # suite 2d yin and f, par is a list of lists
+#            ndof = self.model._y_.shape[-1] - nfit # exact, all equal
+#            chi2_r = []
+#            for k in range(len(self.lastfits)): # either ngroups (A20) or nruns (B1) or 1 (C1)
+#                chi2 = (((self.model._y_[k,:]-f[k,:])/self.model._e_[k,:])**2).sum()/ndof
+#                chi2_r.append(chi2) # list of n_groups/n_runs exact chi2_r
+#        else: # if B20 or B21 or C1 or C2: # 3d yin and f, par is a list of lists 
+#            nfit = nfit if B20 else self.lastfit.nfit/n_groups if B21 else nfit/(n_runs*n_groups)
+#            ndof = self.model._y_.shape[-1] - nfit
+#            chi2_r = []
+#            for krun in range(n_runs):
+#                for kgroup in range(n_groups):
+#                    chisquare = (((self.model._y_[krun*n_groups+kgroup,:]-f[krun*n_groups+kgroup,:])/self.model._e_[krun*n_groups+kgroup,:])**2).sum()/ndof
+#                    chi2_r.append(chisquare)
+#        return ndof, f, chi2_r
     
     def model_name(self):
         """
@@ -602,7 +663,7 @@ class mufitplot(object):
 
         t = self.suite.time
 
-        fittup,_ = derange(self.dashboard["fit_range"],self.suite.histoLength)# range as tuple
+        fittup,_ = derange(self.dashboard["fit_range"],self.suite.histoLength-1)# range as tuple
         # already checked by previous plot fit
         fit_start,fit_stop,fit_pack = fittup[0:3] # only one range, trailing in longer fittup ignored
 
@@ -613,10 +674,14 @@ class mufitplot(object):
         ##############################
         _, f_included, _ = self.chi(fittup) # partial fit f & rebins self.model._x_, ._y_, ._e_
         # fit components already selected in self.model._include_components
-        t_fit,y_fit,ey_fit = rshp(self.model._x_), rshp(self.model._y_), rshp(self.model._e_) # 
+        t_fit, y_fit, ey_fit, f_included = (rshp(self.model._x_),
+                                            rshp(self.model._y_),
+                                            rshp(self.model._e_),
+                                            rshp(f_included)
+                                            )# 
         self.model._include_all_() # reset  to full model
-        _, f, _ = self.chi(fittup) # full best fit 
-
+        # _, f, _ = self.chi(fittup) # full best fit, what for? unused?
+        # f = rshp(f) # unused?
         dt, max_freq  = self.model._x_[1] - self.model._x_[0], 1/(2*dt)
         ffttup, errmsg = derange(fft_range, max_freq) # three floeats, already checked in mudashed
         fstart, fstop, fsigma = ffttup[0], ffttup[1], ffttup[2]
@@ -677,7 +742,7 @@ class mufitplot(object):
         # this works for single 
         # and for sequential
         #############################
-        fittup,errmsg = derange(self.dashboard["fit_range"],self.suite.histoLength) # range as tuple
+        fittup,errmsg = derange(self.dashboard["fit_range"],self.suite.histoLength-1) # range as tuple
         if errmsg: # this can happen only from script, mudashed checks in mufit
             self.log(errmsg,' **** wrong "fit_range" in json')
         fit_pack = 1

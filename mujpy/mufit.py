@@ -35,7 +35,7 @@ class mufit(object):
             * then the plain method name deals with fixes alpha fits 
     """
 
-    def __init__(self,suite,dashboard_file,chain=True,dash_log=None,no_fit=False, grad=False, scan = [None], verbose = False, dashed = False):
+    def __init__(self,suite,dashboard_file,chain=True,dash_log=None,no_fit=False, grad=False, scan = [None], verbose = False, dashed = False, update_alphas = False):
         """
         accepts suite instance, dashboard file,*kwargs
         """
@@ -48,6 +48,7 @@ class mufit(object):
         self.suite = suite
         self.log = dash_log if dash_log else self.suite.console # input log prevails
         self.dashed = dashed
+        self.update_alphas = update_alphas
         self.nodash = True
         self.nodata = True
         self.dofit = not no_fit # initialize_only True just loads guess values, no Minuit
@@ -56,34 +57,34 @@ class mufit(object):
         self.scan = scan  # is handled automatically if caller sets scan = the_suite.scan()[0]
         self.verbose = verbose
         self.chain = chain
-        self.abort_msg = False
+        self.abort_msg = False # means no abort message
 
         if self._dash_load_(dashboard_file):# model syntax and data/range ok
             if not self.suite.loadfirst: # is suite loaded?
                 if self.dashed:
-                    self.abort_msg = ['No data in suite!','Forgot DL or run list or RL?']
+                    self.abort_msg = ['No data in suite!','Forgot DL, run list or RL?']
                 else:
                     self.log('******* No data in suite!')
                 return
             else:
                 self.nodata = False
                 #print('mufit __init__ self.nodata {}'.format(self.nodata))
-                returntup,errmsg = derange(self.dashboard["fit_range"],self.suite.histoLength)
+                returntup,errmsg = derange(self.dashboard["fit_range"],self.suite.histoLength-1)
                 if errmsg or len(returntup)==5:
                     errmsg = f'{returntup}: 5 items not allowed in fit range' if len(returntup)==5 else errmsg 
                     if self.dashed:
-                        self.abort_msg = ['Error in fit range',errmsg]
+                        self.abort_msg = ['No Fit: fit range error',errmsg]
                         #stop = str(int(self.suite.histoLength/1000)*1000)
                         #self.dashboard["fit_range"] = '0,'+stop+',1'
                     else:
                         self.log('********' +errmsg)
                     return
-                start, stop, self.pack = returntup # self.pack used in summary
+                _ , _, self.pack = returntup # self.pack used in summary
             self.lastfits = [] # lipyw_warning_dialastfit initialization: 
             self.notconverged = False
             self.dofit_(returntup) # execute fit
-        if self.nodata:# 
-            self.log('     mufit stops here')
+        else:
+            return 
        
     def _dash_load_(self,dashboard_file):
         """
@@ -97,48 +98,46 @@ class mufit(object):
 
             True/False if dashboard checks
                 json syntax
-                tools check_function
+                tools check_pardicts
                 multigroup global has function_multi
             are passed/failed 
         """
 
-        from mujpy.tools.tools import check_function, short_path, ipyw_warning_dial #
+        from mujpy.tools.tools import check_pardicts, short_path, ipyw_warning_dial #
         import json
 
 
-        try: # is dashboard_file readable?  , ipyw_warning_dial
+        try: # is dashboard_file readable? 
             self.log('Reading fit guess from: '+short_path(dashboard_file,self.suite.__startuppath__))
             with open(str(dashboard_file),"r",encoding='utf-8') as f:
                 self.dashboard = json.load(f)
                 self.nodash = False                
         except Exception as e:
-            self.log('Log file {}'.format(dashboard_file))  
-            self.log(getattr(e, 'message', str(e)))
-             
-            self.log('******* log file not found or corrupted')
-            self.log('* {}'.format(e))
+            message = (f'Log file {dashboard_file}'
+                       f'Exception: {e}')
+            if self.dashed:
+                title = 'Json load failed'
+                self.abort_msg = [title,message]
+            else:
+                self.log(message)
             return False
 
         # for command line operations of homemade dashboard (this check is already performed in mudashed)
-        kc, kp, kgroup, errmsg = check_function(self.dashboard,self.suite.groups) # minimal model syntax check
-        if self.global_fit() and len(self.suite.groups)>1:
-            if not any(['function_multi' in pardict.keys() for component in self.dashboard['model_guess'] for pardict in component['pardicts']]):
-                errmsg += ('++++ Check file {} globpardicts_guess or grouping: no function_multi with multi groups') 
+        kc, kp, kgroup, errmsg = check_pardicts(self.dashboard,self.suite.groups) # minimal model syntax check
+ 
         if errmsg:
-            if kc >= 0 and kp > 0: # failed json dashboard syntax check
-                errmsg += '++++ Check file {} model_guess: wrong syntax in component {}, parameter {}, group {}'.format(dashboard_file, kc, kp, kgroup)
-            elif kc < 0 and kp > 0:
-                errmsg += ('++++ Check file {} globpardicts_guess: no function/function_multi allowed in parameter {}'.format(dashboard_file, kp))
-            overlay = ipyw_warning_dial(title = 'Model syntax',
-                                        message = errmsg)
-            show_hide_tab(overlay,self.on_modal_display_change,self.tab)
+
+            if self.dashed:
+                self.abort_msg = ['No fit: check parameters',errmsg]
+            else:
+                self.log(errmsg)
             return False
 
         return True
 
     def dofit_(self,returntup):
         """
-        main method, invoked by _init_, a switchyard for all autodetected fit types
+        main method, invoked by _init_, a switchyard for all fit types (autodetected)
 
         input::
 
@@ -179,22 +178,50 @@ class mufit(object):
  
         # use wrappers, replicate inside if switchyard
         methods_keys = int2_method_key_(self.dashboard,self.the_model,nruns)
-        #n,npar = list_depth(methods_keys[1][1]),len(methods_keys[1][1])
-        #print('mufit dofit_ list_depth(methods_keys[1][1]) {}, len(methods_keys[1][1]) {}'.format(n,npar))
         if not methods_keys: # if translate, called by int2_method_keys gets an exception
             self.log('     mufit stops here')
             return
         values,errors,fixed,limits,names,pospar = int2min_(self.dashboard,runs)
-        #fixed.append(True)
-        #for name,fix in zip(names,fixed):
-        #    self.log(f'debug mufit {name}, fixed {fix}')
-        #fixed.pop(-1)
         self.lastfit = Minuit(cost,
                               name=names,
                               *values)  # the only instance   
-#       print(self.lastfit)  # debug to see input minuit parameters
         self.lastfit.errors = errors
         self.lastfit.fixed = fixed
+        first_fit = True
+
+        def load_and_fit(krun, kgroup):
+            """load and fit"""
+
+            nonlocal first_fit
+
+            self.the_model._load_(
+                self.suite,
+                methods_keys,
+                krun,
+                kgroup,
+                self.fit_types,
+                returntup,
+                values,
+            )
+
+            if first_fit:
+                self.ndof_(switch)
+                first_fit = False
+
+            self.execute_fit(limits, pospar)
+
+        def update_alpha(kgroup, parameter_index):
+            """update alphas from lastfit"""
+            if self.calib():
+                alpha = self.lastfit.values[parameter_index]
+                self.suite.groups[kgroup]["alpha"] = alpha
+                self.suite.grouping[kgroup]["alpha"] = alpha
+
+        def prepare_next_fit(copy_chained=False):
+            if not self.chain:
+                self.lastfit.values = values
+            elif copy_chained:
+                self.lastfit.values = list(self.lastfit.values)
 
         ############################
         # scan the sequentials     #
@@ -203,88 +230,84 @@ class mufit(object):
         # A1, A21, C1, C2          #
         # works also for calib     #
         ############################
+
+        nr = self.suite.nruns
+        ng = len(self.suite.groups)
+        nt = nr*ng
         if B20:
+            # Independent fit for every run/group pair.
             for krun in range(self.suite.nruns):
                 for kgroup in range(len(self.suite.grouping)):
-                    self.the_model._load_(self.suite,methods_keys,krun,kgroup,self.fit_types) # loads slice, 
-                    # the_model detects calib: first 'al' component, methods_keys[0][0] = None
-                    self.the_model._rebin_(returntup,*values) # updates alphas if _calib and rebins 
-                    if not krun and not kgroup: # only the first time
-                        self.ndof_(switch)
-                        
-                    self.execute_fit(limits,pospar) # checks if self.dofit
+                    load_and_fit(krun, kgroup)
 
-                    if self.dofit: 
-                        if self.calib():
-                            self.suite.groups[kgroup]["alpha"] = self.lastfit.values[0]
-                            self.suite.grouping[kgroup]["alpha"] = self.lastfit.values[0]
-                        summary(start, stop, krun, kgroup) # self.summary
-                        savefit(krun,kgroup) # self.save_fit
-                        self.lastfit.values = values if not self.chain else self.lastfit.values
-            nr, ng, nt = self.suite.nruns,len(self.suite.groups),self.suite.nruns*len(self.suite.groups)
-            if self.dofit: self.log('                                       {} runs x {} groups = {} best fits'.format(nr,ng,nt))
+                    if self.dofit:
+                        if self.update_alphas: update_alpha(kgroup, 0)
+                        summary(start, stop, krun, kgroup)
+                        savefit(krun, kgroup)
+                        prepare_next_fit()
+
+            # Keep your B20 log message here.
 
         elif B1 or B21:
+            # One fit per run, optionally combining all groups.
             for krun in range(self.suite.nruns):
-                kgroup = 0 if B1 else -1 # if B21
-                self.the_model._load_(self.suite,methods_keys,krun,kgroup,self.fit_types) # loads slice, 
-                self.the_model._rebin_(returntup,*values) # updates alphas if _calib and rebins
-                if not krun: # only the first time
-                    self.ndof_(switch)
-                self.execute_fit(limits,pospar)
+                load_and_fit(krun, 0 if B1 else -1)
 
                 if self.dofit:
                     lastgroup = len(self.suite.grouping) - 1
-                    for kgroup in range(len(self.suite.grouping)): # loop for summary only, but not for B1
-                        if self.calib():
-                            self.suite.groups[kgroup]["alpha"] = self.lastfit.values[kgroup]
-                            self.suite.grouping[kgroup]["alpha"] = self.lastfit.values[kgroup]
-                        self.last_summary = True if kgroup == lastgroup else False
-                        #summary(start, stop, krun, kgroup) # self.summary_global for B21, self.summary for B1
-                        summary(start, stop, krun, kgroup) # self.summary_global for B21, self.summary for B1
-                    savefit(krun,0) # save_fit for B1, save_fit_global for B21
-                    self.lastfit.values = values if not self.chain else self.lastfit.values
-            nr, ng = self.suite.nruns,len(self.suite.groups)
-            if self.dofit: self.log('                                       {} runs, {} group[s], {} best fits'.format(nr,ng,nr))
+
+                    for kgroup in range(len(self.suite.grouping)):
+                        if self.update_alphas: update_alpha(kgroup, kgroup)
+                        self.last_summary = kgroup == lastgroup
+                        summary(start, stop, krun, kgroup)
+
+                    savefit(krun, 0)
+                    prepare_next_fit()
+
+            if self.dofit: self.log(f'                                       {nr} runs x {ng} groups = {nt} best fits')
 
         elif A20:
+            # Independent fit for each group of the single run.
             krun = 0
+
             for kgroup in range(len(self.suite.grouping)):
-                self.the_model._load_(self.suite,methods_keys,krun,kgroup,self.fit_types) # loads slice, 
-                self.the_model._rebin_(returntup,*values) # updates alphas if _calib and rebins
-                if not kgroup: # only the first time
-                    self.ndof_(switch)
-                self.execute_fit(limits,pospar)
-                if self.dofit: 
+                load_and_fit(krun, kgroup)
 
-                    if self.calib():
-                        self.suite.groups[kgroup]["alpha"] = self.lastfit.values[0]
-                        self.suite.grouping[kgroup]["alpha"] = self.lastfit.values[0]
-                    summary(start, stop, krun, kgroup) # self.summary
-                    savefit(krun,kgroup) # self.save_fit
-                    self.lastfit.values = values if not self.chain else list(self.lastfit.values)
+                if self.dofit:
+                    update_alpha(kgroup, 0)
+                    summary(start, stop, krun, kgroup)
+                    savefit(krun, kgroup)
+                    prepare_next_fit(copy_chained=True)
 
-        else: # A1, A21, C1, C2 
-            krun,kgroup = (-1,-1) if A1 else (0,-1) if A21 else (-1,0) if C1 else (-1,-1)
-            self.the_model._load_(self.suite,methods_keys,krun,kgroup,self.fit_types) # loads slice, 
-            self.the_model._rebin_(returntup,*values) # updates alphas if _calib and rebins
-            self.ndof_(switch)
-            self.execute_fit(limits,pospar)
-            if self.dofit: 
+        else:
+            # One fit; summaries may cover multiple runs/groups.
+            if A1:
+                krun, kgroup = -1, -1
+            elif A21:
+                krun, kgroup = 0, -1
+            elif C1:
+                krun, kgroup = -1, 0
+            else:  # C2/
+                krun, kgroup = -1, -1
 
-                last = (len(self.suite.runs)-1,len(self.suite.grouping)-1)
-                for krun in range(len(self.suite.runs)): # loops for summary only, but not for A1
-                    for kgroup in range(len(self.suite.grouping)): # no loop for A1, C1
-                        if self.calib():
-                            self.suite.groups[kgroup]["alpha"] = self.lastfit.values[kgroup]
-                            self.suite.grouping[kgroup]["alpha"] = self.lastfit.values[kgroup]
-                        self.last_summary = True if (krun,kgroup) == last else False
-                        summary(start, stop, krun, kgroup) # self.summary for A1, self.summary_global for A21, C1, C2
-                savefit(0,0) # self.save_fit for A1, self.save_fit_global for A21, C1, C2
-            nr, ng = self.suite.nruns,len(self.suite.groups)
-            if C1 or C2 and self.dofit:
-                self.log('                                       {} runs , {} group[s], 1 best fit'.format(nr,ng))
+            load_and_fit(krun, kgroup)
 
+            if self.dofit:
+                last = (
+                    len(self.suite.runs) - 1,
+                    len(self.suite.grouping) - 1,
+                )
+
+                for krun in range(len(self.suite.runs)):
+                    for kgroup in range(len(self.suite.grouping)):
+                        update_alpha(kgroup, kgroup)
+                        self.last_summary = (krun, kgroup) == last
+                        summary(start, stop, krun, kgroup)
+
+                savefit(0, 0)
+
+                if (C1 or C2):
+                    self.log('                                       {} runs , {} group[s], 1 best fit'.format(nr,ng))
 
         if not self.dofit:
             self.log('+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++')
@@ -324,8 +347,13 @@ class mufit(object):
             self.lastfit.migrad(ncall=1) # loads and changes Minuit values in 1 iteration
             self.lastfit.values = values # restores guess values for plot
         # Minuit parameters for mufitplot (self.lastfit may change)
+
+        def update_alpha(kgroup, parameter_index):
+            """update alphas from lastfit"""
+            if self.calib():
+                alpha = self.lastfit.values[parameter_ind]
         values = list(self.lastfit.values) # saves a result deep copy
-        self.lastfits.append(values) # stores result deep copy 
+        self.lastfits.append(values) # stores result deep copy, hence lastfits is a list of lists
 
     def ndof_(self,switch):
         """
@@ -389,6 +417,7 @@ class mufit(object):
         # print('mufit summary self.lastfit.fval, ndof = {},{}'.format(self.lastfit.fval,self.number_dof))
         lowchi, highchi = chi2std(self.number_dof)
         dt = (self.suite.time[1] - self.suite.time[0])*self.pack
+        tup = (start,stop,self.pack)
         start, stop = self.suite.time[start]*1000, self.suite.time[stop]
         now = datetime.now()
         dt_string = now.strftime("%d/%m/%Y %H:%M:%S")  
@@ -398,8 +427,11 @@ class mufit(object):
         file_log = self.suite.__cachepath__+modelname+'.'+str(nrun)+'.'+strgrp+'.'+version+'.log'
         nruns = 1 # dummy
         names, values, errors, shared = min2int(self.dashboard,
-							                    self.lastfit.values,self.lastfit.errors,
-                                                krun,kgroup,self.the_model._slice_nruns_,self.the_model._slice_ngroups_)
+							                    self.lastfit,
+                                                krun,
+                                                kgroup,
+                                                self.the_model._slice_nruns_,
+                                                self.the_model._slice_ngroups_)
         # names values, errors, shared are internal values referred to mudel_guess out of a single-run-sungle-group fit
         # model csv: adds one line for each individual fit (A1, A20, B1, B20
         strg = '' if self.A20() or self.A20_calib() or self.B20() or self.B20_calib() else strgrp+'.'
@@ -414,18 +446,27 @@ class mufit(object):
         if wa=='w' and os.path.isfile(file_log): # create prev version 
             os.rename(file_log,file_log+'~')
         # A1 A20 B1 B20 always 'w' 
-        _,_,_,_,string = self.suite.slice_for_back_counts(-1,-1) #
+        _,_,_,_,_,string = self.suite.slice_for_back_counts(-1,-1,tup) #
+        
         with open(file_log,wa,encoding='utf-8') as f:
             f.write(string)
             f.write(' '+85*'_'+'\n')
             self.log('|'+77*'-'+'|') 
-            f.write('| Run {}: {}       group: {} - {}      offs = {}  α = {:.3f}'.format(nrun,
-		                                 title,fgroup,bgroup,self.suite.offset,alpha)+3*' '+'|\n')
+            f.write('| Run {nrun}: {title}       group: {fgroup} - {bgroup}      offs = {self.suite.offset}  α = {alpha:.4f}   |\n')
+            self.log(f'| Run {nrun}: {title}    α = {alpha:.4f}  offs = {self.suite.offset}  group: {fgroup} - {bgroup} |')
 
+            if self.suite._the_facility_=='PSI':
+                back_f = [f'{self.suite.back_f[f]:.4f}' for f in self.suite.grouping[kgroup]["forward"]]
+                back_b = [f'{self.suite.back_b[b]:.4f}' for b in self.suite.grouping[kgroup]["backward"]]
+                backs = ','.join(back_f)+' / '+','.join(back_b)
+                first_f = [f'{self.suite.nt0[f] + self.suite.offset}' for f in self.suite.grouping[kgroup]["forward"]]
+                first_b = [f'{self.suite.nt0[b] + self.suite.offset}' for b in self.suite.grouping[kgroup]["backward"]]
+                firsts = ','.join(first_f)+' / '+','.join(first_b)
+                bkg_str = f'|Background=<[{self.suite.firstbin},{self.suite.lastbin}]>: {backs} 1st bins: {firsts}'
+                f.write(bkg_str)
+                self.log(bkg_str)   
             f.write('| χᵣ² = {:.3f}({:.3f},{:.3f}), fit on [{:.2f}ns, {:.2}µs, {:.2f}ns/bin]   @{} \n'.format(chi,
 		                                 lowchi,highchi,start,stop,dt*1000,dt_string))
-            self.log('| Run {}: {}     α = {:.3f}  offs = {}  group: {} - {} |'.format(nrun,
-                                                                                        title,alpha,self.suite.offset,fgroup,bgroup))
             self.log('|χᵣ² = {:.3f}({:.3f},{:.3f}), on [{:.2f}ns, {:.2}µs] {:.2f}ns/bin @{}|'.format(chi,
 		                                 lowchi,highchi,start,stop,dt*1000,dt_string))
 #            if not self.lastfit.valid:
@@ -499,6 +540,7 @@ class mufit(object):
         chi = self.lastfit.fval/self.number_dof 
         lowchi, highchi = chi2std(self.number_dof)
         dt = (self.suite.time[1] - self.suite.time[0])*self.pack
+        tup = (start,stop,self.pack)
         start, stop = self.suite.time[start]*1000, self.suite.time[stop]
         now = datetime.now()
         dt_string = now.strftime("%d/%m/%Y %H:%M:%S")  
@@ -520,11 +562,12 @@ class mufit(object):
  
 # list (groups) of lists (omponents) of lists (parameters)
         sumlength = 100
-        wa = 'w' if (krun,kgroup)==(0,0) else 'a' # appends if Krun or kgroup > 0  
+        wa = 'w' if (krun,kgroup)==(0,0) else 'a' # appends if krun or kgroup > 0  
         if wa=='w' and os.path.isfile(file_log): # create prev version 
             os.replace(file_log,file_log+'~') # os.rename was ok on linux but gailed when '~' version esists already
         # A21 B21 C1 C2 always 'w' 
-        _,_,_,_,string = self.suite.slice_for_back_counts(-1,-1) #
+        _,_,_,_,_,string = self.suite.slice_for_back_counts(-1,-1,tup) #
+
         with open(file_log,wa,encoding='utf-8') as f:
             if wa=='w' or (B21 and kgroup==0):  
             # write Run chi2 header
@@ -536,6 +579,16 @@ class mufit(object):
                     string = '| Run {}: {}    Global fit of {}'.format(nrun,title,dt_string)
                     f.write(string+21*' '+'|\n')
                     self.log(string+24*' '+'|')
+                    if self.suite._the_facility_=='PSI':
+                        back_f = [f'{self.suite.back_f[f]:.4f}' for f in self.suite.grouping[kgroup]["forward"]]
+                        back_b = [f'{self.suite.back_b[b]:.4f}' for b in self.suite.grouping[kgroup]["backward"]]
+                        backs = ','.join(back_f)+' / '+','.join(back_b)
+                        first_f = [f'{self.suite.nt0[f] + self.suite.offset}' for f in self.suite.grouping[kgroup]["forward"]]
+                        first_b = [f'{self.suite.nt0[b] + self.suite.offset}' for b in self.suite.grouping[kgroup]["backward"]]
+                        firsts = ','.join(first_f)+' / '+','.join(first_b)
+                        bkg_str = f'|Background=<[{self.suite.firstbin},{self.suite.lastbin}]>: {backs} 1st bins: {firsts}'
+                        f.write(bkg_str)
+                        self.log(bkg_str)
                     string = '| χᵣ² = {:.3f}({:.3f},{:.3f}) ,    on [{:.2f}ns, {:.2}µs, {:.2f}ns/bin]'.format(chi,lowchi,highchi,start,stop,dt*1000)
                     f.write(string+33*' '+'|\n')
                 else:
@@ -627,8 +680,9 @@ class mufit(object):
             get_value = the_run.get_temp() if (
                             self.scan[0] == 'T') else the_run.get_field() if (
                             self.scan[0] == 'B') else the_run.get_orient() if (
-                            self.scan[0] == 'O') else ''
-            string = '|    Run '+run+': '+self.scan+'='+get_value
+                            self.scan[0] == 'O') else ' run'
+            scan = 'scan ' if self.scan == [None] else self.scan 
+            string = '|    Run '+run+': '+scan+'='+get_value
             f.write(string+'\n')
             self.log(string+'  '+string_out)
             if self.last_summary:
@@ -691,8 +745,12 @@ class mufit(object):
 
         # replace (guess) values with Minuit.values, leave error as step, add fit_range, std and chi2
         # do not replace names, they are autogenerated by mufit
-        names, values, errors,_ = min2int(self.dashboard,self.lastfit.values,self.lastfit.errors,
-                                          krun,kgroup,self.the_model._slice_nruns_,self.the_model._slice_ngroups_)
+        names, values, errors,_ = min2int(self.dashboard,
+                                          self.lastfit,
+                                          krun,
+                                          kgroup,
+                                          self.the_model._slice_nruns_,
+                                          self.the_model._slice_ngroups_)
         # print(self.dashboard["model_guess"])
         self.dashboard["model_result"] = deepcopy(self.dashboard["model_guess"])
         for k,component in enumerate(self.dashboard["model_result"]):
@@ -732,13 +790,11 @@ class mufit(object):
         from copy import deepcopy
         
         # file name composition        
-        # print('save_fit_multigroup mufit debug: dashboard version {}'.format(self.dashboard['version']))
         version = self.dashboard["version"]+'_'+version_flag(self)
         strgrp = stringify_groups(self.suite.groups)
         modelname = ''.join([component["name"] for component in self.dashboard['model_guess']])
         the_run = self.suite._the_runs_[krun][0]
         nrun = str(the_run.get_runNumber_int())
-        # print('debug {}.{}.{}.{}'.format(modelname,nrun,strgrp,version))
         file_json = self.suite.__fitpath__+modelname+'.'+nrun+'.'+strgrp+'.'+version+'.json'
         self.dashboard["model_result"] = deepcopy(self.dashboard["model_guess"])
         self.dashboard["globpardicts_result"] = deepcopy(self.dashboard["globpardicts_guess"])
@@ -770,8 +826,6 @@ class mufit(object):
         with open(str(file_json),"w",encoding='utf-8') as f:
             json.dump(self.dashboard,f, indent=2,ensure_ascii=False)
         string = '{} saved'.format(file_json)
-#        print('mufit save_fit_multigroup debug, string_in:\n{}'.format(string_in))
-# ,object_pairs_hook=OrderedDict)    
         self.log(string)
 
     def prepare_csv_row(self,par_err_str,krun = 0,kgroup=0):
@@ -825,9 +879,7 @@ class mufit(object):
         names = min2int_names(self.dashboard)
         # works for all fits to produce model component list of parameter names lists
         for parnames in names: 
-            # print('mufit prepare_csv_row debug: parlist: {}'.format(parlist))
             for parname in parnames:
-                # print('mufit prepare_csv_row debug: parnames: {}'.format(parname))
                 k += 1
                 header.append(str(k)+'.'+parname)
                 k += 1
@@ -899,7 +951,6 @@ class mufit(object):
         # now model parameter names for header
         # works for all fits to produce model component list of parameter names lists
         for name in names:
-            # print('mufit prepare_csv_row debug: parnames: {}'.format(parname))
             k += 1
             header.append(str(k)+' '+name)
             k += 1

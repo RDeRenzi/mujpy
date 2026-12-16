@@ -13,6 +13,7 @@ build/
 develop-eggs/
 dist/
 downloads/
+mujpy/musrfit.*
 mujpy/tests/cache/*.log
 mujpy/tests/csv/*.csv
 mujpy/tests/fit/*_A1.json

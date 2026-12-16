@@ -25,7 +25,7 @@ class ParameterizedRunner:
             duration = (time.time() - start_time) * 1000
             
             if is_success:
-                print(f" [PASS] ({duration:.1f}ms)")
+                print(f" [PASS] ({duration:.1f}ms)\n")
                 self.passed += 1
                 self.results.append((case_label, "SUCCESS", message, None))
             else:
@@ -39,6 +39,7 @@ class ParameterizedRunner:
             print(f" [ERROR] ({duration:.1f}ms)")
             self.failed += 1
             self.results.append((case_label, "CRASHED", f"Unexpected {type(e).__name__}: {e}", traceback.format_exc()))
+            raise
 
     def report(self):
         """Prints a scannable summary report and exits with correct status codes."""
@@ -59,9 +60,9 @@ class ParameterizedRunner:
                 print(f"   Traceback:\n" + "\n".join(f"   {line}" for line in tb.splitlines()[-3:]))
         
         # Exit behavior for CI/CD or automation scripting
-        if self.failed > 0:
-            sys.exit(1)
-        sys.exit(0)
+        #if self.failed > 0:
+        #    sys.exit(1)
+        #sys.exit(0)
 
     def test_matrix(self):
         """ setup the test matrix """
@@ -149,17 +150,24 @@ class ParameterizedRunner:
                               startuppath)
             the_fit = mufit(the_suite,
                             dashboard_file)
-            print('>>>>>>>>>>>>>> close (x) the figure to proceed')
-            mufitplot(plot_range,
+            the_fitplot = mufitplot(plot_range,
                       the_fit)
-            P.show()      
+#            for number in P.get_fignums():
+#                fig = P.figure(number)
+#                if not fig.axes:
+#                    P.close(fig)
+            
+            print('>>>>>>>>>>>>>> close (x) the figure to proceed')
+            P.show(block=True)      
     
             return True, fit_type
                     
         except Exception as e:
             # If your inner script has its own try/except capturing logic, 
             # format it into the 'failed' message here:
-            return False, f"Caught Exception: {str(e)}"
+            #return False, f"Caught Exception: {str(e)}"
+            raise
+
 
     def test_single(self,index=0):
         """
@@ -189,19 +197,101 @@ class ParameterizedRunner:
 # -------------------------------------------------------------
 # Execution Block
 # -------------------------------------------------------------
-if __name__ == "__main__":
-    # Define your 16 comprehensive variations transparently
+def follow_test_output():
+    from IPython.display import display, Javascript
+
+    display(Javascript("""
+        (() => {
+            const node = element instanceof HTMLElement ? element : element[0];
+            let attempts = 0;
+
+            function install() {
+                const output = node.closest('.jp-OutputArea, .output');
+
+                if (!output) {
+        if (++attempts < 100) {
+            setTimeout(install, 50);
+        } else {
+            console.error('Cannot locate the cell output container.');
+        }
+        return;
+                }
+        
+                window._mujpyOutputFollower?.disconnect();
+                window._mujpyOutputCleanup?.();
+        
+                output.style.maxHeight = '400px';
+                output.style.overflowY = 'auto';
+                output.style.overflowAnchor = 'none';
+        
+                let following = true;
+        
+                const onScroll = () => {
+                    following =
+                        output.scrollHeight
+                        - output.clientHeight
+                        - output.scrollTop < 20;
+                };
+        
+                const follow = () => {
+                    requestAnimationFrame(() => {
+                        if (following) {
+                            output.scrollTop = output.scrollHeight;
+                        }
+                    });
+                };
+        
+                const observer = new MutationObserver(follow);
+                observer.observe(output, {
+                    childList: true,
+                    subtree: true,
+                    characterData: true
+                });
+        
+                output.addEventListener('scroll', onScroll);
+        
+                window._mujpyOutputCleanup = () => {
+                    observer.disconnect();
+                    output.removeEventListener('scroll', onScroll);
+                };
+        
+                follow();
+            }
+        
+            setTimeout(install, 0);
+        })();
+    """))
+
+def run_tests():
+    """Run all test cases, pausing for inspection of each plot."""
+    from IPython import get_ipython
+
+    if getattr(get_ipython(), "kernel", None) is not None:
+        follow_test_output()  # Your JavaScript setup function.
 
     runner = ParameterizedRunner()
     test_matrix = runner.test_matrix()
-    print(f"Starting Parameterized Matrix Test Run ({len(test_matrix)} cases)...\n")
-    
+
+    print(
+        f"Starting Parameterized Matrix Test Run "
+        f"({len(test_matrix)} cases)...\n"
+    )
+
     for index, case in enumerate(test_matrix, start=1):
         runner.run_test_case(
             index=index,
-            test_dict = case,
-            test_logic_func=runner.execute_model_evaluation
+            test_dict=case,
+            test_logic_func=runner.execute_model_evaluation,
         )
-        
+
     runner.report()
+    return runner
+
+if __name__ == "__main__":
+    # Define your 16 comprehensive variations transparently
+
+    if getattr(get_ipython(), "kernel", None) is not None:
+        follow_test_output()
+
+    run_tests()
 

@@ -182,7 +182,7 @@ class muroot2py():                        # defines the python class
     def Filename(self):
         """header filename"""
 
-        return self._header_dict['File Name']
+        return self._header_dict['File Name'].upper()
         
     def readingOK(self):
         """True if instance loaded the data file"""
@@ -193,6 +193,11 @@ class muroot2py():                        # defines the python class
         """print RunHeader, fFolders"""
 
         for x in self._info_header(): print(' '+x)
+
+    def get_facility(self):
+        """PSI"""
+
+        return 'PSI'
                 
     def get_binWidth_ns(self):
         """bin width in ns"""

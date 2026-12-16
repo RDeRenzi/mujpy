@@ -2,9 +2,36 @@ from nexusformat.nexus import *
 import numpy as np
 
 class munxs2py():                        # defines the python class
+    """Defines methods homogeneous to MuSR_td_PSI_bin and MusrRoot for nexus
+
+    to explore a nsx file use, e.g.::
+
+        from nexusformat.nexus import *
+        import numpy as np
+        with nxload('nxs/data/EMU00126645.nxs') as run:
+            the_run = run
+
+        the_run.__dir__() # contains 'file_name','run_data_1'
+        the_run.run_data_1.__dir__() # contains 'title', 'detector_1'
+        np.array(the_run.raw_data_1.detector_1.counts).shape # is (1,96,2048) 
+        np.array(the_run.raw_data_1.detector_1.dead_time).shape # is (96,1) trustworthy?
+        np.array(the_run.raw_data_1.detector_1.grouping) # is (96,1) 1 for forw 2 for back
+        str(the_run.raw_data_1.title) #'RbV3Sb5_T=200_F=20.0' 
+        str(the_run.raw_data_1.start_time) # '2024-07-11T10:38:27' 
+        str(the_run.raw_data_1.end_time) # '2024-07-11T10:53:31' 
+        the_run.raw_data_1.selog.__dir__() #parameters a long list of instrument and beam 
+        int(the_run.raw_data_1.raw_frames)
+        str(the_run.raw_data_1.run_number) # '126645'
+        str(the_run.raw_data_1.name) # 'EMU'
+        str(the_run.raw_data_1.instrument.detector_1.orientation) # 'L' for longitudinal?
+        the_run.raw_data_1.experiment_identifier #2410449' 
+        str(the_run.raw_data_1.seci_config) # 'OXF13_PR' 
+        np.array(the_run.raw_data_1.selog.Temp_Sample.value_log.value)
+        np.array(the_run.raw_data_1.selog.Temp_RBV.value_log.value) 
+    """
 
     def __init__(self,path_filename):
-        self.readingOOK = self.read(path_filename)  # reads data
+        self.read_OK = self.read(path_filename)  # reads data
 
     def read(self,path_filename):
         """loads file at path_filename with nxload"""
@@ -12,10 +39,9 @@ class munxs2py():                        # defines the python class
         with nxload(path_filename) as run:
             try:
                	self.run = run
-               	read_ok = True
+               	return True
             except:
-                read_ok = False
-        return read_ok
+                return False
 
     def _rbn(self,hist,nbin):
         """rebinned np.array hist (sums nbin contiguous bins)""" 
@@ -24,27 +50,57 @@ class munxs2py():                        # defines the python class
 
     def Filename(self):
         """filename without path"""
+        from os.path import split
 
-        return str(self.run.file_name).split('\\')[-1]
+        return self.run.file_name.split('\\')[-1]
         
     def readingOK(self):
         """True if nxload successful"""
 
-        return self.readingOOK
+        return self.read_OK
 
     def Show(self):
-        """RunHeader info print"""
+        """Return a formatted tree of the NeXus structure."""
+    
+        run = self.the_run  # Replace with your actual attribute name.
+    
+        branches = {
+            (): list(run.__dir__()),
+            ('raw_data_1',): list(run.raw_data_1.__dir__()),
+            ('raw_data_1', 'instrument'): ['detector_1'],
+            ('raw_data_1', 'instrument', 'detector_1'): ['counts'],
+        }
+    
+        lines = ['the_run']
+    
+        def walk(node, path=(), prefix=''):
+            names = branches.get(path, [])
+    
+            for i, name in enumerate(names):
+                last = i == len(names) - 1
+                connector = '└── ' if last else '├── '
+                child_path = path + (name,)
+                child = getattr(node, name)
+    
+                label = name
+                if child_path == (
+                    'raw_data_1', 'instrument', 'detector_1', 'counts'
+                ):
+                    label += f'  →  shape {tuple(child.shape)}'
+    
+                lines.append(prefix + connector + label)
+    
+                if child_path in branches:
+                    extension = '    ' if last else '│   '
+                    walk(child, child_path, prefix + extension)
+    
+        walk(run)
+        return '\n'.join(lines)               
 
-        k1 = len(self.run["RunHeader;1"].members['fFolders'][:])
-        for k in range(k1):
-            k2 = len(self.run["RunHeader;1"].members['fFolders'][k][:])
-            for l in range(k2):
-                print('{}'.format(self.run["RunHeader;1"].members['fFolders'][k][l][:]))
-                
     def get_proposal_number(self):
         """proposal number string"""
 
-        return 'RB{}'.format(self.run.raw_data_1.experiment_identifier)
+        return f'RB{str(self.run.raw_data_1.experiment_identifier)}'
         
     def get_proposer(self):
         """PI name string"""
@@ -59,12 +115,12 @@ class munxs2py():                        # defines the python class
     def get_numberHisto_int(self):
         """number of histograms of the run, integer"""
 
-        return np.array(self.run.raw_data_1.detector_1.counts).shape[1]
+        return int(np.array(self.run.raw_data_1.detector_1.counts).shape[1])
     
     def get_histoLength_bin(self):
         """histograms bin length, integer"""
 
-        return np.array(self.run.raw_data_1.detector_1.counts).shape[2]
+        return int(np.array(self.run.raw_data_1.detector_1.counts).shape[2])
     
     
     def get_RedGreen_offsets(self):
@@ -94,7 +150,7 @@ class munxs2py():                        # defines the python class
 
         return int(self.run.raw_data_1.detector_1.counts[0,k_histo,nbin])
 
-    def get_histo_vector(self,histogram,binning=1):
+    def get_histo_vector(self,k_histo,binning=1):
         """integer counts np.array from histogram k_histo, rebinned"""
 
         if binning == 1:
@@ -110,10 +166,10 @@ class munxs2py():                        # defines the python class
             hist = self._rbn(hist,binning)
         return np.where(hist != 0, hist, 0.1)
     
-    def get_histo_fromt0_vector(self,histogram,binning=1,offset=0):
+    def get_histo_fromt0_vector(self,k_histo,binning=1,offset=0):
         """histogram k_histo of integer counts, np.array from self.get_t0_int+offset, rebinned"""
 
-        hist = np.array(self.run.raw_data_1.detector_1.counts[0,histogram,:])[self.get_t0_int(histogram)+offset:]
+        hist = np.array(self.run.raw_data_1.detector_1.counts[0,k_histo,:])[self.get_t0_int(k_histo)+offset:]
         if binning == 1:
             return hist
         else:
@@ -142,8 +198,7 @@ class munxs2py():                        # defines the python class
     def get_t0_int(self, k_histo=0):
         """index of bin containing t=0. IF you trust it""" 
  
-        
-        return self.run.raw_data_1.detector_1.time_zero
+        return int(self.run.raw_data_1.detector_1.time_zero)
         
     def get_t0_double(self, histogram=0):
         """t0 bin as a float?""" 
@@ -159,304 +214,44 @@ class munxs2py():                        # defines the python class
     def get_field_str(self):
         """field value string, with unit""" 
 
-        return '{} {}'.format(str(self.run.raw_data_1.sample.magnetic_field),self.run.raw_data_1.sample.magnetic_field.units[0])
+        return str(self.run.raw_data_1.sample.magnetic_field)+str(self.run.raw_data_1.sample.magnetic_field.units[0])
 
     def get_field(self):
         """field value, float""" 
 
-        return self.run.raw_data_1.sample.magnetic_field
+        return float(self.run.raw_data_1.sample.magnetic_field)
 
     def get_orient(self):
         """orientation, string"""    
 
-        return self.run.raw_data_1.sample.shape
+        return str(self.run.raw_data_1.sample.shape)
 
     def get_temp(self):
-        """
-        .. code::
+        """temperature, string"""
 
-          from muisis2py import muisis2py as muld
-          path2file = 'path and filename'
-          run = muld(path2file,'r')  # this is the run data nexus file
-          tempstr = run.get_temp()
-          # tempstr is now a string with the nominal temperature
-
-        """
-        return '{} {}'.format(str(self.run.raw_data_1.sample.temperature),self.run.raw_data_1.sample.temperature.units[0])
+        return str(self.run.raw_data_1.sample.temperature)+str(self.run.raw_data_1.sample.temperature.units[0])
 
     def get_eventsHisto_vector(self):
-        """
-        .. code::
+        """array of detector total counts"""
 
-          from muisis2py import muisis2py as muld
-          path2file = 'path and filename'
-          run = muld(path2file,'r')  # this is the run data nexus file
-          eventsHisto = run.get_eventsHisto_vector()
-          # eventsHisto is a numpy array of integers containing the number of events per histo
-
-        """
         return np.array(self.run.raw_data_1.detector_1.counts)[0].sum(axis=1)
 
     def get_runNumber_int(self):
-        """
-        usage: 
-          from muisis2py import muisis2py as muld
-          path2file = 'path and filename'
-          run = muld(path2file,'r')  # this is the run data nexus file
-          nrun = run.get_runNumber_int()
-          # n is now an integer with the number of this run
-        """
+        """run number, integer"""
+
         return int(self.run.raw_data_1.run_number)
 
     def get_timeStart_vector(self):
-        """
-        .. code::
-
-          from muisis2py import muisis2py as muld
-          path2file = 'path and filename'
-          run = muld(path2file,'r')  # this is the run data nexus file
-          timeStart = run.get_timeStart_vector()
-          # timeStart is the start run yyyy-mm-ddThh:mm:ss string 
-
-        """
+        """timeStart, run start ['yyyy-mm-dd','hh:mm:ss'], list of strings"""
+       
         return str(self.run.raw_data_1.start_time).split('T')
       
     def get_timeStop_vector(self):
-        """
-        .. code::
-
-          from muisis2py import muisis2py as muld
-          path2file = 'path and filename'
-          run = muld(path2file,'r')  # this is the run data nexus file
-          timeStop = run.get_timeStop_vector()
-          # timeStop is the stop run yyyy-mm-ddThh:mm:ss string
-
-        """
+        """timeStop, run stop ['yyyy-mm-dd','hh:mm:ss'], list of strings"""
+ 
         return str(self.run.raw_data_1.end_time).split('T')
 
-#from munxs.tree import NeXusTree
+    def get_comment(self):
+        """comment, string"""
 
-#class muisis2py(NeXusTree):                        # defines the python class
-class muisis2py(): # broken since 
-  def get_numberHisto_int(self):
-    """
-    .. code::
-
-      from muisis2py import muisis2py as muld
-      path2file = 'path and filename'
-      run = muld(path2file,'r')  # this is the run data nexus file
-      n = run.get_numberHisto_int()
-      # n is now an integer with the number of histrograms of this run
-
-    """
-    self.opengrouppath(b'/run/histogram_data_1')
-    return self.readpath(b'counts').shape[0]
-    
-  def get_histoLength_bin(self):
-    """
-    .. code::
-
-      from muisis2py import muisis2py as muld
-      path2file = 'path and filename'
-      run = muld(path2file,'r')  # this is the run data nexus file
-      n = run.get_histoLength_bin()
-      # n is now an integer with the number of bins in the histrograms of this run
-
-    """
-    self.opengrouppath(b'/run/histogram_data_1')
-    return self.readpath(b'counts').shape[1]
-    
-  def get_histo_array_int(self, histogram):
-    """
-    .. code::
-
-      from muisis2py import muisis2py as muld
-      path2file = 'path and filename'
-      run = muld(path2file,'r')  # this is the run data nexus file
-      h = run.get_histo_array_int(2)
-      # h is now a numpy array of integers with the counts of the 3rd histogram
-
-    (remember python indices starts from 0)
-    """
-    self.opengrouppath(b'/run/histogram_data_1')
-    return self.readpath(b'counts')[histogram,:]
-    
-  def get_numberTemperature_int(self):
-    """
-    .. code::
- 
-      from muisis2py import muisis2py as muld
-      path2file = 'path and filename'
-      run = muld(path2file,'r')  # this is the run data nexus file
-      n = run.get_numberTemperature_int()
-      # n is now an integer with the number of elements of the ISIS temperature log values
-
-    """
-    self.opengrouppath(b'/run/temperature_log_1')
-    return self.readpath(b'values').shape[0]
-    
-  def get_temperatures_vector(self):
-    """
-    .. code::
- 
-      from muisis2py import muisis2py as muld
-      path2file = 'path and filename'
-      run = muld(path2file,'r')  # this is the run data nexus file
-      T = run.get_temperatures_vector()
-      # T is now a numpy array of ISIS temperature log values
-    """
-    self.opengrouppath(b'/run/temperature_log_1')
-    return self.readpath(b'values')
-    
-  def get_binWidth_ns(self):
-    """
-    .. code::
- 
-      from muisis2py import muisis2py as muld
-      path2file = 'path and filename'
-      run = muld(path2file,'r')  # this is the run data nexus file
-      dt = run.get_binWidth_ns()
-      # dt is now a float with the time resolution in ns
-
-    """
-    self.opengrouppath(b'/run/histogram_data_1')
-    return float(self.readpath(b'resolution'))/1000.
-  
-  def get_t0_double(self, histogram):
-    """
-    .. code::
-
-      from muisis2py import muisis2py as muld
-      path2file = 'path and filename'
-      run = muld(path2file,'r')  # this is the run data nexus file
-      t0 = run.get_t0_double()
-      # t0 is now a float with the time of t0 in ns
-
-    """
-    self.opengrouppath(b'/run/histogram_data_1')
-    return self.readpath(b'time_zero')
-
-  def get_sample(self):
-    """
-    .. code::
- 
-      from muisis2py import muisis2py as muld
-      path2file = 'path and filename'
-      run = muld(path2file,'r')  # this is the run data nexus file
-      samplename = run.get_sample()
-      # samplename is now a string with the sample name
-
-    """
-    self.opengrouppath(b'/run/sample')
-    return self.readpath(b'name').decode('utf-8')
-
-  def get_field(self):
-    """
-    .. code::
-
-      from muisis2py import muisis2py as muld
-      path2file = 'path and filename'
-      run = muld(path2file,'r')  # this is the run data nexus file
-      fieldstr = run.get_field()
-      # fieldstr is now a string with the field value 
-
-    """
-    self.opengrouppath(b'/run/sample')
-    return str(self.readpath(b'magnetic_field'))+'G '
-
-  def get_orient(self):
-    """
-    .. code::
-
-      from muisis2py import muisis2py as muld
-      path2file = 'path and filename'
-      run = muld(path2file,'r')  # this is the run data nexus file
-      orientstr = run.get_orient()
-      # orientstr is now a string with the sample orientation
-
-    """
-    self.opengrouppath(b'/run/sample')
-    return self.readpath(b'shape').decode('utf-8')
-
-  def get_temp(self):
-    """temperature string, with unit"""
-
-    self.opengrouppath(b'/run/sample')
-    return str(self.readpath(b'temperature'))+'K '
-
-  def get_comment(self):
-    """comment string"""
-
-    self.opengrouppath(b'/run/instrument')
-    comment = self.readpath(b'name').decode('utf-8')
-    comment += ' '
-    self.opengrouppath(b'/run/sample')
-    comment += self.readpath(b'environment').decode('utf-8')
-    comment += ' '
-    self.opengrouppath(b'/run/sample')
-    comment += self.readpath(b'magnetic_field_state').decode('utf-8')
-    return comment
-
-  def get_eventsHisto_vector(self):
-    """number of events per histo, np.array int"""
-
-    self.opengrouppath(b'/run/histogram_data_1')
-    return self.readpath(b'counts').sum(axis=1)
-
-  def get_runNumber_int(self):
-    """run number, integer"""
-
-    self.opengrouppath(b'/run')
-    return self.readpath(b'number')
-
-  def get_timeTemperature_vector(self):
-    """not trustworthy, check"""
-     
-    from datetime import datetime as DT
-    from numpy import linspace
-    t_format = "%Y-%m-%dT%H:%M:%S"
-    delta = DT.strptime(self.get_timeStop_vector(),t_format) - DT.strptime(self.get_timeStart_vector(),t_format)
-    nlogs = self.get_numberTemperature_int()
-    return linspace(0,delta.total_seconds(),nlogs)
-
-  def get_timeStart_vector(self):
-    """run start time yyyy-mm-ddThh:mm:ss string"""
-
-    self.opengrouppath(b'/run')  
-    return self.readpath(b'start_time').decode('utf-8')
-      
-  def get_timeStop_vector(self):
-    """run stop time yyyy-mm-ddThh:mm:ss string"""
-
-    self.opengrouppath(b'/run')
-    return self.readpath(b'stop_time').decode('utf-8')
-
-
-if __name__ == '__main__':
-    """
-    .. code::
-
-      from muisis2py import munxs2py as muld
-      path2file = 'path and filename'
-      run = muld(path2file,'r')  # this is the run data nexus file
-      # reads many things from an ISIS data file EMU00020882.nxs
-
-    """
-    import numpy as np
-    m2p = munxs2py("../../data/nexus/EMU00020882.nxs",'r')
-    print(str(m2p.get_numberHisto_int())+' histograms in this run')
-    print(m2p.get_histo_array_int(0))
-    print(m2p.get_histo_array_int(1))
-    print(m2p.get_histo_array_int(2))
-    print(m2p.get_histo_array_int(3))
-    print(str(m2p.get_binWidth_ns())+' ns/bin')
-    print(str(m2p.get_numberTemperature_int())+' recorded temperature logs')
-    np.set_printoptions(precision=3)
-    print(m2p.get_temperatures_vector()) 
-    print(m2p.get_sample()+' '+m2p.get_temp()+' K'+m2p.get_field()+' G  ')
-    print('Comment: '+m2p.get_comment())
-    print('Start run '+m2p.get_timeStart_vector())
-    print('Stop run '+m2p.get_timeStop_vector())
-    print('Number of events per histo  = {}'.format(m2p.get_eventsHisto_vector()))
-
-
+        return str(self.run.raw_data_1.notes)
