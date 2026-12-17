@@ -64,7 +64,7 @@ Click on the first cell and press twice :math:`\blacktriangleright` in the noteb
 You can now retrieve run 822 from the Fetch data tab (the interface is similar to that of https://musruser.psi.ch/cgi-bin/SearchDB.cgi)
 Check that Group 0 is OK for you (it is, for 822). 
 
-When you're done press DL and choose a prototype data file from the file widget, ``your-path/datadeltat_tdc_gps_0822.bin`` will appear in the path field. Now type the run number (no leading zeros) in the run list box and press Enter. 
+When done, press DL and choose a prototype data file from the file widget, ``your-path/datadeltat_tdc_gps_0822.bin`` will appear in the path field. Now type the run number (no leading zeros) in the run list box and press Enter. 
 
 A new row of widgets appears. New info has appeared in the fist two widget rows, explore them. Notice that most widgets have tips shown when the mouse hovers on them (with browser in focus!).
  
@@ -170,7 +170,7 @@ If you have the following:
 * updated credentials on PSI linux hosts, say with user `ext-fmly_f`
 * `nemu` credentials (ask your local contact at PSI)
 
-Connect to a lmu host with python (ask your Instrument scientist) with `nemu` credentials, open an xterm and type (line by line, edit according to comments) 
+Connect to a lmu host with jupyter lab (ask your Instrument scientist) with `nemu` credentials, open an xterm and type (line by line, edit according to comments) 
 
 .. code::
 
@@ -190,6 +190,24 @@ You can work from your laptop if you additionally have
 
 * a PSI accepted 2-step Authenticator
 * ssh on your laptop
+
+With these authentication, stast a ssh session on the box that has jupyter and the up-to-date mujpy.
+
+.. code::
+
+       source .mujpy-env-312/bin/activate
+       cd mujpy
+       jupyter lab--no-browser --ip=127.0.0.1 --port=8888 
+
+find the equivalent of these two lines in the terminal output
+
+.. code::
+
+        [I 20yy-mm-dd hh:mm:ss.mil ServerApp] Jupyter Server 2.21.1 is running at:i
+        [I 20yy-mm-dd hh:mm:ss.mil ServerApp] `http://127.0.0.1:8888/lab?token=` + a very long hexadecimal
+
+Cut the url, paste it a browser on your laptop and change `:8888` to `:8890` before entering.
+A jupyterlab opens. The kernel runs on the psi box. Follow the instructions for Mudashed.
 
 Detailed instruction on this open documentations are not allowed by PSI security policy. Ask the author if you are interested.  
 
