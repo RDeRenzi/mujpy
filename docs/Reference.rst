@@ -4,7 +4,7 @@
 Reference
 +++++++++
 
-This is the mujpy Reference Manual, (v. 3.1.3). It is intended as a Reference for the gui, and a more advance tutorial at the same time. The main classes first, then the advanced tutorial, additional Details at the end. Navigate by the left RTDs menu.
+This is the mujpy Reference Manual, (v. 3.1.3). It is intended as a Reference for the gui, and a more advance tutorial at the same time. The main classes first, then the advanced tutorial, additional `Details`_ at the end. Navigate by the left RTDs menu.
 
 The main classes
 ----------------
@@ -196,17 +196,24 @@ It's as easy as multigroup and you can have them both. Go back to the Fit tab, a
 * Top left box, stats, musrfit-style :math:`\chi^2` std limits.
 * Bottom left: the :math:`\chi^2` histogram of deviations (residues). Nice, but not a better indicator than visual inspection  of the residues.
 
-B2 fit
+B20 fit
 ******
-Trivial: just insert a second group in the ``Groups ...`` box and fire the same model.
+Trivial: just insert a second group in the ``Groups ...`` box and fire the same model, fit sequence is run, with all its groups, iterating runs along the suite in the loading order. The order in the parameter values csv file can be selected by scan, selected by the ``csv order`` dropdown on the left of the ``model parameter`` box label
+
+.. image:: _static/csv-order.png
+
+If you select ``Temperature``, the parameter rows, one per individual best fit, will be added for increasing order of temperature, as retrieved from the file header (recent data headers include the average sample temperature with its std, different from the title or setpoint temperature).  
 
 Global fits
 -----------
-Still from the gui... 
+Edit them from the ``mudashed`` gui. There are two types, 
+
+* simultaneous fit of all groups in each run, typically for TF precessions (A21, for a single run, B21, for a sequentila suite of runs)
+* simultaneous fit of a suite of runs, either on a single group (C1) or on multiple groups (C2)   
 
 A21, B21 fits
 *************
-type-`A21`: global fit of two groups, same run. Plan it carefully. Minuit parameters are **all** global parameters, model parameters can only be mapped. For `alml`.
+Start with A21: global fit of two groups. Minuit parameters are **all** global parameters, model parameters can only be mapped. Parameters that depend on the group, like maximum asymmetry, must be defined separately. Plan it carefully and determine the total number of parameters that you need. Select the toggle ``global fit`` and then update the number of global parameters.  E.g., for `alml` and two groups, say, ``3-4`` and ``2-1`` on GPS,
 
 * we need two :math:`\alpha`, two ``A``, a single ``B``, a single phase, and a single decay (7 paremeters, instead of 10). Now, Press the lighter ``global fit`` side of the toggle button and:
 * fill ``7`` in the ``NG`` integer box.
@@ -226,13 +233,32 @@ Next, use these global parameters in the model parameter functions: all global p
 
   * fill all
 
-Check the figure below for global parameters and model functions. This is an A21 ``almg`` fit (not ``alml`` as before).
+Check the figure below for global parameters and model functions. This is an A21 ``almg`` fit (notice, not ``alml`` as before).
 
-* for B21 (the same done sequentially on a runlist) simply extend your runlist. Remember to press ``RL`` each time you add a run. The same model applies (the same json file).
+* for B21 the same fit is performed sequentially on a runlist, simply extend your runlist. Remember to press ``RL`` each time you add a run. The same model applies (the same json file).
 
 .. image:: _static/global_box-1.png
 
 .. [4] Three constants are also available in functions: :math:`\pi`, the muon gyromagnetic ratio, :math:`\gamma\mu`, the electron gyromagnetic ratio, :math:`\gamma e`
+
+C1,C2 fits
+**********
+A single cost function sums normalized :math:`\chi^2` from all asymmetries in the suite, yielding a single reduced :math:`\chi^2`. A temperature scan will requires local (T dependent) parameters. Hit the global fit toggle from a B1 or a B20 fit, set the number of parameters, press LM. The global parameter dropdowns also allow the ``#`` flag (besides ``~`` and ``!``). 
+
+If at least one global parameter is given this flag the fit is C1, if its on a single group, or C2, if multiple roups are present. 
+This tells mudashed that the corresponding parameter, say index 5,  must be replicated for each run in the suite. At least one model parameter will be assigned to this global parameter index (by the function ``p[5]``) and it will be translated in its run-specific replica for each asymmetry in the suite. Notice in the ``almgml`` example below:
+
+.. image:: _static/C2.png
+
+* global parameters :math:`B,\sigma,\lambda` (5, 7, and 8) have the ``#`` flag set
+* they apper in the functions of the corresponding parameters in model components 1 (``mg``) and 2 (``ml``); the names of the latter are predetermined and there is no restriction on the names that you type for the global ones, keep them short and evocative  
+* some global parameters are group-twins: :math:`\alpha34,\alpha21`, maximum asymmetries :math:`A34,A21`
+* all global parameters have a starting value. A comma-separated list of starting values is allowed for ``#`` parameters, one value per run (the order being that of the run list) 
+* all nine parameters in the global list appear in the model parameter functions, as ``p[0],...,p[8]``  and all model parameters are assigned.
+* as before, the semicolon ``;`` in the function separates assignments to successive groups (either a single assignment or as many as the groups are allowed)
+* Let's count the actual Minuit parameters siz (9-3) are true global parameters, the remaining three are replicated for 5 runs, for a total of 21 free parameters.
+
+Double check! Press Fit when ready. Syntax undergoes some chacke and may give rise to a Dialog error message. Correct and try again. 
 
 Details
 -------
@@ -240,12 +266,13 @@ Details
 runlist
 *******
 
- * Shorthand with combination of *,:+* (only one : allowed)
- 
-   * ``432,433`` loads the *suite* of runs 432, 43
+ * Shorthand with combination of ``:+`` separated by either ``,`` or `` ``
+   * ``432,433`` loads the *suite* of runs 432, 433
    * ``432:434`` loads the *suite* of runs 432, 433, 434
    * ``432,433, 435:437`` loads the *suite* of runs 432, 433, 435, 436, 437
+   * ``432:434:-1`` loads the suite 434, 433, 432, in this reversed order (affects sequential fitting order)
    * ``432+433`` loads the sum of these two runs as a single run, etc.
+   * ``432:+434`` or ``432+:434`` load the sum of three runs, 432, 433, 434
 
 t = 0
 *****
@@ -312,6 +339,32 @@ where
 
 Here Heaviside :math:`\Theta(x)` equals 1 for :math:`x>0`
 and 0 otherwise.
+
+Asymmetry
+*********
+The protocol producing the corrected experimental asymmetry is detailed below (the same as in musrfit). First the `musuite`_ method provide
+
+* single group unbinned counts, added in a forward and a backward array ``yf,yb``
+* their average uncorrelated background counts, ``bf,bb`` are estimated over a preset interval before the muon arrival
+* corrected counts ``yc = y -b`` and their std ``eyc = sqrt(y + b)`` are calculated
+* rebinned corrected counts, the sum over consecutive bins, are returned
+
+The `mucomponents`_ methods extracts the ratio ``alpha=``:math:`\alpha` for each group, either from the fit parameters (calib fits) or from the group definition. They provide each (run,group) asymmetry ``A`` from rebinned corrected counts, and its std ``eA`` as
+
+* ``A = (ycf - alpha*ycb)/(ycf + alpha * ycb)``
+* ``eA = 2*alpha * sqrt( (eycb*ycf)**2 + (eycf*ycb)**2 ) / (ycf + alpha*ycb)**2`` 
+
+ensuring that the denominator is never zero. 
+
+.. note::
+
+        The protocol produces identical data sets with musrfit only if identical t = 0 bins and preset background intervals are fixed. 
+
+        However, chisquare function are different. 
+        
+        Mujpy uses normalized deviations between the :math:`\alpha`-corrected asymmetry and the model function, musrfit uses normalized deviations between the raw asymmetries ``(ycf - ycb) / (ycf + ycb)`` and an :math:`\alpha`-dependent function of the model asymmetry. 
+        
+        Parameter best fit values and reduced :math:`\chi^2` are always equal within their stds, but not numerically coincident.
 
 .. _static:
 
@@ -427,14 +480,14 @@ Two-character syllables are easy to memorize. E.g. ``al`` for  :math:`\alpha` co
 
 * **kg**, Gauss Kubo-Toyabe: static and dynamic, in zero or longitudinal field by `G. Allodi Phys Scr 89, 115201 <https://arxiv.org/abs/1404.1216>`_
 
-add components
---------------
+How to add new components
+-------------------------
 
 Remember: each component [5]_ is added to the model, maybe with other components. 
 
 First check one of them in :doc:`Source`, e.g. look for ``mumodel.ml``, display the code (press the green link [source] and spot the method at the top of the green box that opens. The python code is very simple. 
 
-Edit ``your-venv/lib/python-3.12/site-packages/mujpy/mucomponents/mucomponents.py`` [6]_ (substitute ``your-venv`` and check the ``python-3.12`` dir). Add your new method with a novel two-letter name. Emulate the docstring and its ``func_code`` definition (ignore private ``_`` methods ending with ``ml``). Save in place. Restart the Python3 kernel in your running notebook. 
+Edit ``your-venv/lib/python-3.12/site-packages/mujpy/mucomponents/mucomponents.py`` [6]_ (substitute ``your-venv`` and the your version in ``python-3.12``). Add your new method with a novel two-letter name. Emulate the docstring and its ``func_code`` definition (ignore private ``_`` methods ending with ``ml``). Save in place. Restart the Python3 kernel in your running notebook. 
 
 Push a new branch to github if you are happy and email the author with details.
 

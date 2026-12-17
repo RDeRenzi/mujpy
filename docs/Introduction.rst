@@ -33,9 +33,10 @@ Furthermore, *C1, C2* fit mark a few global parameters as *hash* (virtual). They
 
 .. note:: Each of these 8 fit types comes in two versions: one, say ``mgml``, with fixed values of the |a| ratio that defines a detector grouping asymmetry, and one with the |a| values as Minuit fit parameters, for automatic calibration, when the data allow it. The acronym of the second version must be ``almgml``, the |a| parameter being formally treated as the first fit component ``al``, although it is not an additive one. 
 
-The package includes a ```test.py``` script demonstrating all these 16 subtypes on a standard TF |mSR| data set (a temperature scan approaching a magnetic transition from the paramagnetic side). Try it! Just run ```python test.py``` from subfolder ```example```. Each script in the sequence can be run independently and used as templates for the corresponding fit type.
+The package includes a ```tests.py``` script demonstrating all these 16 subtypes on a standard TF |mSR| data set (a temperature scan approaching a magnetic transition from the paramagnetic side). Try it! 
+Run ```python -m mujpy.tests.tests``` from a fresh directory. Mind that folders ``cache``, ``fit`` and ``csv`` will be generated.
 
-The ```.py``` templates have one BIG! drawback: the fit is defined in a json file, automatically stored in the ``fit`` subfolder. It is transparent, but its modification is very error prone. Furthermore, planning global fits dows not agree with ckecking the json syntax. The `dashed` editor, is a jupyter notebook GUI that makes it much easier, if you proceed to the Tutorial.
+Each fit is defined in a json file. They are automatically stored in the ``fit`` folder. You can edit one, it is transparent, but its modification is very error prone. Planning global fits and checking json syntax at the same time is not easy. The `dashed` editor is a jupyter notebook GUI that makes the task much easier. Proceed to the Tutorial.
 
 If you are a |mSR| beginner, :doc:`NutsNdBoltsMuSR` is not enough, please refer to a muon primer, such as [Blundell]_, also at `arXiv <https://arxiv.org/abs/cond-mat/0207699>`_ or to a textbook, like [BDLP]_, [Yaouanc]_ or [Amato]_ for this purpose.
 

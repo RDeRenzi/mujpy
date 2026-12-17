@@ -290,8 +290,5 @@ def run_tests():
 if __name__ == "__main__":
     # Define your 16 comprehensive variations transparently
 
-    if getattr(get_ipython(), "kernel", None) is not None:
-        follow_test_output()
-
     run_tests()
 

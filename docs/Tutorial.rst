@@ -20,21 +20,24 @@ Get a GUI
 * Windows: 
 
   * Choose the root of your data analysis in the Windows filesystem, say ``C:\Users\myhome\mujpy\sample1`` and place your data in subfolder ``data``. [1]_  
-  * Start a Ubuntu terminal, activate the venv and ``cd`` to the Windows root folder,  ``/mnt/c/Users/myhome/mujpy`` (or ``mujpy/sample``). Launch ``jupyter lab --no-browser``. Copy one of the two urls that jupyterlab provides and paste it in a Windows browser. A tab 
+  * Start a Ubuntu terminal, activate the venv and ``cd`` to the Windows root folder,  ``/mnt/c/Users/myhome/mujpy`` (or ``mujpy/sample``). Launch ``jupyter lab --no-browser``. Copy one of the two urls that jupyterlab provides and paste it in a Windows browser tab. 
 
-Now launch a Python3 notebook. Write
+Start a notebook
+****************
+Launch a Python3 notebook and write
 
 .. code-block::
 
     %matplotlib qt
 
-in the first cell (hover the green box for a code copy widget). This activates the `qt` backend for graphic popup windows, fine for smallish screens. If you prefer tabbed graphics type instead
+in the first cell (hover the green box for a code copy widget). This activates the `qt` backend for graphic popup windows, fine for smallish screens. If you prefer in-the-notebook (tabbed) graphics type instead
 
 .. code-block::
 
     %matplotlib ipympl
-    
-Then move to the second cell and type
+
+Move to the second cell and type
+
 
 .. code-block::
 
@@ -43,34 +46,27 @@ Then move to the second cell and type
   
 Rename this notebook, e.g. `Mudashed.ipynb`. From now on you can use this same notebook to run all your fits. 
 
+Jump to `Use it`_ for a quick introduction to the simplest fit, jump to `Automatic demos`_ for a quick demo survey of mujpy, or go to :ref:`Reference` for a step-by-step guide thorough the graphical interface.
+
 .. [1] If you do not, the GUI creates the ``data`` subfolder in your `mujpy` root folder and it can directly download any PSI datafiles into it.
-
-Voila option
-~~~~~~~~~~~~
-Once you have this notebook you can also invoke it with `voila`. Create a tmp dir, for instance ``mkdir -p "$HOME/mujpy/tmp"``
-
-.. code::
-
-   export TMPDIR="$HOME/mujpy/tmp" 
-   voila "$HOME/mujpy" # assumes ~/mujpy is the root of all mujpy analysis projects
-   # chosen notebook must use ipympl (aka widget) backend, qt fails with voila
-
-A tab with the gui opens in your browser. [2]_
-
-.. [2] Voilà may miss error messages due to untracked bugs, try out on juypiterlab or notebook before reporting unexpected behavior
-
 
 .. _dashed-tutorial:
 
 Use it
 ~~~~~~
-Assume you are running an :math:`\alpha` calibration in TF geometry, e.g. gps run 822, 2021.
-Click on the first cell and press twice :math:`\blacktriangleright` in the notebook bar. Each time you want to restart from scratch `Mudashed` do the same). Three rows of widgets appear 
+Start from the `Mudashed.ipynb` saved above. 
+Assume you are running an :math:`\alpha` calibration in TF geometry, e.g. GPS run 822, from year 2021.
+
+Click on the first cell and press twice :math:`\blacktriangleright` in the notebook bar. Each time you want to restart `Mudashed` from scratch do the same). Three rows of widgets appear 
 
 .. image:: _static/Mudashed-0.png
 
-You can now retrieve run 822 from the Fetch data tab. 
-Check that Group 0 is OK for you (it is, for 822). Then press DL and choose a prototype data file. Now type the run number (no leading zeros) in the run list box and press Enter. A new row of widgets appears. New info has appeared in the fist two widget rows, explore them. Notice that most widgets have tips shown when the mouse hovers on them (with browser in focus!).
+You can now retrieve run 822 from the Fetch data tab (the interface is similar to that of https://musruser.psi.ch/cgi-bin/SearchDB.cgi)
+Check that Group 0 is OK for you (it is, for 822). 
+
+When you're done press DL and choose a prototype data file from the file widget, ``your-path/datadeltat_tdc_gps_0822.bin`` will appear in the path field. Now type the run number (no leading zeros) in the run list box and press Enter. 
+
+A new row of widgets appears. New info has appeared in the fist two widget rows, explore them. Notice that most widgets have tips shown when the mouse hovers on them (with browser in focus!).
  
 
 .. image:: _static/Mudashed-1.png
@@ -93,8 +89,15 @@ If you want to explore further `mujpy` potentials open an Ubuntu terminal, activ
 .. code::
 
        python -m mujpy.tests.tests
-  
-The tests automatically produce 16 distinct types of `mujpy` fits on a standard gps TF experiment (runs 822-834). The model chosen is the sum of two relaxing cosines, a Gaussian component, `mg`, and a Lorentzian component `ml`, identified by the model acronym: `mgml`.  Follow below to understand their features:
+
+If you prefer the notebook version, after the ``%matplotlib`` choice in the first cell, add this as a second cell
+
+.. code-block::
+
+  from mujpy.tests.tests import run_tests
+  runner = run_tests() 
+
+and run them. In both cases the tests automatically produce 16 distinct types of `mujpy` fits on a standard gps TF experiment (runs 822-834). The model chosen is the sum of two relaxing cosines, a Gaussian component, `mg`, and a Lorentzian component `ml`, identified by the model acronym: `mgml`.  Follow below to understand their features:
 
 * A plot opened: you see a TF asymmetry with its fit. Check the note below, and kill the window when done.
 
@@ -140,6 +143,21 @@ in the terminal. Execute e.g. test 0 (A1 almgml) by
 
 .. warning::
         the test timings includes your watch time on the plot! It is not very significant.
+
+Voila option
+~~~~~~~~~~~~
+Once you have this notebook you can also invoke it with `voila`. Create a tmp dir, for instance ``mkdir -p "$HOME/mujpy/tmp"``
+
+.. code::
+
+   export TMPDIR="$HOME/mujpy/tmp" 
+   voila "$HOME/mujpy" # assumes ~/mujpy is the root of all mujpy analysis projects
+   # chosen notebook must use ipympl (aka widget) backend, qt fails with voila
+
+A tab with the gui opens in your browser. [2]_
+
+.. [2] Voilà may miss error messages due to untracked bugs, try out on juypiterlab or notebook before reporting unexpected behavior
+
 
 
 A gui from PSI
