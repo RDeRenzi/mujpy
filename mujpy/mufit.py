@@ -380,7 +380,7 @@ class mufit(object):
                            self.suite.nruns) if switch=='C1'     else 1
         self.number_dof -= self.lastfit.nfit
 
-    def summary(self,start, stop, krun, kgroup):
+    def summary(self, start, stop, krun, kgroup):
         """
         logs and saves (fit, csv, cache) single asymmetry fit A1 A20 B1 B20 & their calib versions
 
@@ -401,8 +401,11 @@ class mufit(object):
         invoked by ``self.dofit_`` inside a krun and/or kgroup loops
         """
 
-        from mujpy.tools.tools import get_title, chi2std, stringify_groups, version_flag
+        from mujpy.tools.tools import get_title, chi2std,  stringify_group, stringify_groups, version_flag
         from mujpy.tools.tools import print_components, min2int
+        from io import StringIO
+        from shutil import copy2
+        from mujpy.tools.tools import append_log
         from mujpy.tools.tools import print_csv_components, write_csv
         from datetime import datetime
         import os
@@ -412,7 +415,8 @@ class mufit(object):
         the_run = self.suite._the_runs_[krun][0]
         nrun = the_run.get_runNumber_int() # = int(the_run)
         title = get_title(the_run)
-        strgrp = stringify_groups(self.suite.groups) 
+        strgrps = stringify_groups(self.suite.groups) 
+        strgrp = stringify_group(self.suite.groups[kgroup]) 
         chi = self.lastfit.fval /self.number_dof
         # print('mufit summary self.lastfit.fval, ndof = {},{}'.format(self.lastfit.fval,self.number_dof))
         lowchi, highchi = chi2std(self.number_dof)
@@ -424,7 +428,10 @@ class mufit(object):
 
         # logs  model+grp+run+grp+version for each individual fit (A1, A20, B1, B20)
         #     ignore if bloated, goes in cache!
-        file_log = self.suite.__cachepath__+modelname+'.'+str(nrun)+'.'+strgrp+'.'+version+'.log'
+        file_log = os.path.join(
+                        self.suite.__cachepath__,
+                        f'{modelname}.{strgrps}.{version}.log',
+                        )
         nruns = 1 # dummy
         names, values, errors, shared = min2int(self.dashboard,
 							                    self.lastfit,
@@ -432,63 +439,77 @@ class mufit(object):
                                                 kgroup,
                                                 self.the_model._slice_nruns_,
                                                 self.the_model._slice_ngroups_)
+        ncomponents = len(names)
+        nrecords = 6 + ncomponents
         # names values, errors, shared are internal values referred to mudel_guess out of a single-run-sungle-group fit
         # model csv: adds one line for each individual fit (A1, A20, B1, B20
-        strg = '' if self.A20() or self.A20_calib() or self.B20() or self.B20_calib() else strgrp+'.'
+        filename = f'{modelname}.{version}.csv' if (
+                self.A20() 
+                or self.A20_calib() 
+                or self.B20() 
+                or self.B20_calib()) else f'{modelname}.{strgrps}.{version}.csv'
         # run is in csv and for 20 fits grp is too 
-        file_csv = self.suite.__csvpath__+modelname+'.'+strg+version+'.csv'
+        file_csv = os.path.join(
+                        self.suite.__csvpath__,
+                        filename,
+                        )
+        
         group = self.suite.groups[kgroup] # assumes only one group [at a time]
         fgroup, bgroup, alpha = (group['forward'], 
     					        group['backward'],
     					        group['alpha'])
 
-        wa = 'w' if (krun,kgroup)==(0,0) else 'a' # appends if Krun or kgroup > 0  
-        if wa=='w' and os.path.isfile(file_log): # create prev version 
-            os.rename(file_log,file_log+'~')
-        # A1 A20 B1 B20 always 'w' 
-        _,_,_,_,_,string = self.suite.slice_for_back_counts(-1,-1,tup) #
-        
-        with open(file_log,wa,encoding='utf-8') as f:
-            f.write(string)
+        wa = 'a'
+
+        if (krun, kgroup) == (0, 0) and os.path.isfile(file_log):
+            copy2(file_log, file_log + '~')
+
+        self.suite.slice_for_back_counts(-1, -1, tup)
+
+        with StringIO() as f:
+            # Keep ALL your existing f.write(...) and self.log(...)
+            # statements here, starting with the underscore separator.
+            # ...
+
+
+            # f.write(string) # redundant? backgrounds written below, if PSI
             f.write(' '+85*'_'+'\n')
             self.log('|'+77*'-'+'|') 
-            f.write('| Run {nrun}: {title}       group: {fgroup} - {bgroup}      offs = {self.suite.offset}  α = {alpha:.4f}   |\n')
+            f.write(f'| Run {nrun}: {title}       group: {fgroup} - {bgroup}      offs = {self.suite.offset}  α = {alpha:.4f}   |\n')
             self.log(f'| Run {nrun}: {title}    α = {alpha:.4f}  offs = {self.suite.offset}  group: {fgroup} - {bgroup} |')
 
             if self.suite._the_facility_=='PSI':
-                back_f = [f'{self.suite.back_f[f]:.4f}' for f in self.suite.grouping[kgroup]["forward"]]
-                back_b = [f'{self.suite.back_b[b]:.4f}' for b in self.suite.grouping[kgroup]["backward"]]
+                back_f = [f'{self.suite.back_f[krun,f]:.4f}' for f in self.suite.grouping[kgroup]["forward"]]
+                back_b = [f'{self.suite.back_b[krun,b]:.4f}' for b in self.suite.grouping[kgroup]["backward"]]
                 backs = ','.join(back_f)+' / '+','.join(back_b)
                 first_f = [f'{self.suite.nt0[f] + self.suite.offset}' for f in self.suite.grouping[kgroup]["forward"]]
                 first_b = [f'{self.suite.nt0[b] + self.suite.offset}' for b in self.suite.grouping[kgroup]["backward"]]
                 firsts = ','.join(first_f)+' / '+','.join(first_b)
                 bkg_str = f'|Background=<[{self.suite.firstbin},{self.suite.lastbin}]>: {backs} 1st bins: {firsts}'
-                f.write(bkg_str)
-                self.log(bkg_str)   
-            f.write('| χᵣ² = {:.3f}({:.3f},{:.3f}), fit on [{:.2f}ns, {:.2}µs, {:.2f}ns/bin]   @{} \n'.format(chi,
-		                                 lowchi,highchi,start,stop,dt*1000,dt_string))
-            self.log('|χᵣ² = {:.3f}({:.3f},{:.3f}), on [{:.2f}ns, {:.2}µs] {:.2f}ns/bin @{}|'.format(chi,
-		                                 lowchi,highchi,start,stop,dt*1000,dt_string))
-#            if not self.lastfit.valid:
-#                self.log('')
-#                self.log(27*'*'+' Minuit did not converge! '+27*'*')
-#                self.log('')
-#                f.write('')
-#                f.write(27*'*'+' Minuit did not converge! '+27*'*')
-#                f.write('')
+                f.write(bkg_str+'\n')
+                self.log(bkg_str)
+            dt1000 = dt*1000
+            f.write(f'| χᵣ² = {chi:.3f}({lowchi:.3f},{highchi:.3f}), fit on [{start:.2f}ns, {stop:.2f}µs, {dt1000:.2f}ns/bin]   @{dt_string} \n')
+            self.log(f'|χᵣ² = {chi:.3f}({lowchi:.3f},{highchi:.3f}), on [{start:.2f}ns, {stop:.2f}µs] {dt1000:.2f}ns/bin @{dt_string}|')
             f.write('|'+85*'-'+'|\n') 
             self.log('|'+77*'-'+'|')
             maxlen = 0
             par_err_str = ''
             for name,value,error,share in zip(names,values,errors,shared):
                 f.write('| '+print_components(name, value, error, share)+'\n')
-                par_err_str += print_csv_components(value,error)
-            zip_forw, zip_backw = zip(names,values,errors,shared), zip(reversed(names),reversed(values),reversed(errors),reversed(shared))
-            zip_nam_val_err = zip_forw if self.suite.console_method=='print' else zip_backw
-            for name,value,error,share in zip_nam_val_err:
                 self.log('| '+print_components(name, value, error, share))
-            f.write('|'+85*'-'+'|')
+                par_err_str += print_csv_components(value,error)
+            # zip_forw, zip_backw = zip(names,values,errors,shared), zip(reversed(names),reversed(values),reversed(errors),reversed(shared))
+            # zip_nam_val_err = zip_forw if self.suite.console_method=='print' else zip_backw
+            # for name,value,error,share in zip(names,values,errors,shared):
+            #     self.log('| '+print_components(name, value, error, share))
+            f.write('|'+85*'-'+'|\n')
             self.log('|'+77*'_'+'|')
+            # Add this after the final f.write/self.log,
+            # still inside the "with" block:
+            append_log(
+                file_log, f.getvalue(), nrun, fgroup, bgroup, wa
+            )
             self.if_not_converged(f)
 
         filespec = self.suite.datafile[-3:]
@@ -524,7 +545,11 @@ class mufit(object):
         from mujpy.tools.tools import print_components
         from mujpy.tools.tools import min2int_global
         from mujpy.tools.tools import value_error, chunk
-        from mujpy.tools.tools import print_csv_components, write_csv#, write_glob_csv
+        from mujpy.tools.tools import print_csv_components, write_csv
+        from io import StringIO
+        from contextlib import nullcontext
+        from shutil import copy2
+        from mujpy.tools.tools import append_global_log
         from datetime import datetime
         import os
 
@@ -545,33 +570,67 @@ class mufit(object):
         now = datetime.now()
         dt_string = now.strftime("%d/%m/%Y %H:%M:%S")  
 
-        strun = str(nrun)+'.' if A21 or B21 else '' # C1, C2  have run in the name
         #   bloated, but goes to csv
         # strg = strgrp+'.' if C1 else ''
-        file_log = self.suite.__cachepath__+modelname+'.'+strun+strgrp+version+'.log'
-        # csv write group and run in each row
-        file_csv = self.suite.__csvpath__+modelname+'.'+version+'.csv'
-        #print('mufit summary_global file_csv {}'.format(file_csv))
+        file_log = os.path.join(
+                    self.suite.__cachepath__,
+                    f'{modelname}.{strgrp}.{version}.log',
+                    )
+        file_csv = os.path.join(
+                    self.suite.__csvpath__,
+                    f'{modelname}.{version}.csv',
+                    )
 
-        cnames, cvalues, cstds, cnonhash = min2int_global(self.dashboard,self.lastfit.values,self.lastfit.errors,
-                                                      krun,kgroup,self.the_model._slice_nruns_,self.the_model._slice_ngroups_) # comp list of par lists
-        # print('mufit summary_global cnames {}'.format(cnames))
+        # Run index within the current fit, rather than the whole suite.
+        fit_krun = 0 if A21 or B21 else krun
+
+        cnames, cvalues, cstds, cnonhash = min2int_global(
+            self.dashboard,
+            self.lastfit.values,
+            self.lastfit.errors,
+            fit_krun,
+            kgroup,
+            self.the_model._slice_nruns_,
+            self.the_model._slice_ngroups_,
+        )
         # names values, errors, honhash are model_guess internal ones obtained by a global fit
         filespec = self.suite.datafile[-3:]
         string2 = []
  
 # list (groups) of lists (omponents) of lists (parameters)
         sumlength = 100
-        wa = 'w' if (krun,kgroup)==(0,0) else 'a' # appends if krun or kgroup > 0  
-        if wa=='w' and os.path.isfile(file_log): # create prev version 
-            os.replace(file_log,file_log+'~') # os.rename was ok on linux but gailed when '~' version esists already
-        # A21 B21 C1 C2 always 'w' 
-        _,_,_,_,_,string = self.suite.slice_for_back_counts(-1,-1,tup) #
+        first_summary = (
+            (krun, kgroup) == (0, 0)
+            or (B21 and kgroup == 0)
+        )
 
-        with open(file_log,wa,encoding='utf-8') as f:
-            if wa=='w' or (B21 and kgroup==0):  
-            # write Run chi2 header
-                f.write(string)
+        if A21 or B21:
+            if first_summary:
+                # Back up the shared file once before this fit sequence.
+                if (krun, kgroup) == (0, 0) and os.path.isfile(file_log):
+                    copy2(file_log, file_log + '~')
+
+                self._global_log_buffer = StringIO()
+
+            # Keep the buffer open between group-summary calls.
+            log_context = nullcontext(self._global_log_buffer)
+
+        else:  # C1/C2: retain whole-fit replacement.
+            wa = 'w' if first_summary else 'a'
+
+            if first_summary and os.path.isfile(file_log):
+                os.replace(file_log, file_log + '~')
+
+            log_context = open(file_log, wa, encoding='utf-8')
+
+        self.suite.slice_for_back_counts(-1, -1, tup)
+        dt1000 = dt * 1000
+
+        with log_context as f:
+            if first_summary:
+                # Existing header and global-parameter writing...  
+                # write Run chi2 header in log
+                #f.write(string)
                 f.write(' '+96*'_'+'\n')
                 nch = sumlength - 2
                 self.log(' '+nch*'_')
@@ -580,19 +639,20 @@ class mufit(object):
                     f.write(string+21*' '+'|\n')
                     self.log(string+24*' '+'|')
                     if self.suite._the_facility_=='PSI':
-                        back_f = [f'{self.suite.back_f[f]:.4f}' for f in self.suite.grouping[kgroup]["forward"]]
-                        back_b = [f'{self.suite.back_b[b]:.4f}' for b in self.suite.grouping[kgroup]["backward"]]
+                        back_f = [f'{self.suite.back_f[krun,f]:.4f}' for f in self.suite.grouping[kgroup]["forward"]]
+                        back_b = [f'{self.suite.back_b[krun,b]:.4f}' for b in self.suite.grouping[kgroup]["backward"]]
                         backs = ','.join(back_f)+' / '+','.join(back_b)
                         first_f = [f'{self.suite.nt0[f] + self.suite.offset}' for f in self.suite.grouping[kgroup]["forward"]]
                         first_b = [f'{self.suite.nt0[b] + self.suite.offset}' for b in self.suite.grouping[kgroup]["backward"]]
                         firsts = ','.join(first_f)+' / '+','.join(first_b)
-                        bkg_str = f'|Background=<[{self.suite.firstbin},{self.suite.lastbin}]>: {backs} 1st bins: {firsts}'
-                        f.write(bkg_str)
+                        bkg_str = f'| Background=<[{self.suite.firstbin},{self.suite.lastbin}]>: {backs} 1st bins: {firsts}'
+                        f.write(bkg_str+'\n')
                         self.log(bkg_str)
-                    string = '| χᵣ² = {:.3f}({:.3f},{:.3f}) ,    on [{:.2f}ns, {:.2}µs, {:.2f}ns/bin]'.format(chi,lowchi,highchi,start,stop,dt*1000)
+
+                    string = f'| χᵣ² = {chi:.3f}({lowchi:.3f},{highchi:.3f}) ,    on [{start:.2f}ns, {stop:.2}µs, {dt1000:.2f}ns/bin]'
                     f.write(string+33*' '+'|\n')
                 else:
-                    string = '| Global fit χᵣ² = {:.3f} ({:.3f},{:.3f}) ,    on [{:.2f}ns, {:.2}µs, {:.2f}ns/bin]'.format(chi,lowchi,highchi,start,stop,dt*1000)
+                    string = f'| Global fit χᵣ² = {chi:.3f} ({lowchi:.3f},{highchi:.3f}) ,    on [{start:.2f}ns, {stop:.2}µs, {dt1000:.2f}ns/bin]'
                     f.write(string+21*' '+'|\n')
                 nch = sumlength - 2 - len(string) if sumlength-len(string) - 1 >=0 else sumlength - 1
                 self.log(string+nch*' '+'|')
@@ -683,12 +743,27 @@ class mufit(object):
                             self.scan[0] == 'O') else ' run'
             scan = 'scan ' if self.scan == [None] else self.scan 
             string = '|    Run '+run+': '+scan+'='+get_value
-            f.write(string+'\n')
+            # f.write(string+'\n')
             self.log(string+'  '+string_out)
             if self.last_summary:
-                f.write('|'+(nch-4)*'_'+'|\n')
-                self.log('|'+nch*'_'+'|')
+                f.write('|' + (nch - 4) * '_' + '|\n')
+                self.log('|' + nch * '_' + '|')
                 self.if_not_converged(f)
+
+                if A21 or B21:
+                    append_global_log(
+                        file_log,
+                        f.getvalue(),
+                        nrun,
+                    )
+                    f.close()
+
+        if self.last_summary and (C1 or C2):
+            file_csv_global = self.write_global_user_csv(
+                modelname, version
+            )
+            self.log(f'Minuit parameters written to {file_csv_global}')
+
         return 
 
     def if_not_converged(self,f):
@@ -901,7 +976,7 @@ class mufit(object):
         header.append('timestring\n')
         return ','.join(header), row
 
-    def prepare_globcsv_row(self,names,par_err_str,krun):
+    def prepare_globcsv_row(self,names,par_err_str,krun,include_chi2=True):
         """
         writes header row, Minuit paramenter row for B21, A21 fits
 
@@ -938,16 +1013,24 @@ class mufit(object):
             alpha = [group['alpha'] for group in self.suite.groups]
         chi = self.lastfit.fval/self.number_dof # true fit reduced chi square, fval is cost (chi2) at the minimum
         row += par_err_str 
-        row += chi2_csv(chi,lowchi,hichi,alpha,self.suite.offset) # now accepts also lists of alphas
+        chi_fields = chi2_csv(
+                    chi, lowchi, hichi, alpha, self.suite.offset
+                    ).split(',')
+
+        if not include_chi2:
+            chi_fields[:3] = ['', '', '']
+
+        row += ','.join(chi_fields)
+        # row += chi2_csv(chi,lowchi,hichi,alpha,self.suite.offset) # now accepts also lists of alphas
         row += '\n'
         # row is formatted with appropriate rounding, write directly
         # self.console(row)
-        if filespec == 'bin' or filespec == 'mdu' or filespec == 'root':
-            header = ['#0.Run','1.T_cryo[K]','2.e_T_cryo[K]','3.T_sample[K]','4.e_T_sample[K]','5.B[G]']
-            k = 5
-        else: # ISIS NeXus
-            header = ['#0.Run','1.T[K]','2.eT[K]','3.B[G]']
-            k = 3
+        #if filespec == 'bin' or filespec == 'mdu' or filespec == 'root':
+        #   header = ['#0.Run','1.T_cryo[K]','2.e_T_cryo[K]','3.B[G]']
+        #    k = 3
+        #else: # ISIS NeXus
+        header = ['#0.Run','1.T[K]','2.eT[K]','3.B[G]','4.Orient']
+        k = 4
         # now model parameter names for header
         # works for all fits to produce model component list of parameter names lists
         for name in names:
@@ -976,6 +1059,88 @@ class mufit(object):
         header.append(str(k)+' '+'offset_bin')
         header.append('timestring\n')
         return ','.join(header), row
+
+    def write_global_user_csv(self, modelname, version):
+        """Write C1/C2 Minuit parameters, one row per run."""
+        from pathlib import Path
+        from mujpy.tools.tools import print_csv_components
+
+        pardicts = self.dashboard['globpardicts_guess']
+        names = [pardict['name'] for pardict in pardicts]
+
+        local_indices = [
+            index
+            for index, pardict in enumerate(pardicts)
+            if pardict['flag'] == '#'
+        ]
+        local_offsets = {
+            index: offset
+            for offset, index in enumerate(local_indices)
+        }
+
+        nbase = len(pardicts)
+        nlocal = len(local_indices)
+
+        values = list(self.lastfit.values)
+        errors = list(self.lastfit.errors)
+
+        expected = nbase + (self.suite.nruns - 1) * nlocal
+        if len(values) != expected:
+            raise ValueError(
+                f'Expected {expected} Minuit parameters, '
+                f'found {len(values)}'
+            )
+
+        rows = []
+
+        for krun in range(self.suite.nruns):
+            parts = []
+
+            for index, pardict in enumerate(pardicts):
+                local = pardict['flag'] == '#'
+
+                # Shared/fixed parameters appear only in the first row.
+                if not local and krun > 0:
+                    parts.append(',,')
+                    continue
+
+                fit_index = index
+
+                if local and krun > 0:
+                    fit_index = (
+                        nbase
+                        + (krun - 1) * nlocal
+                        + local_offsets[index]
+                    )
+
+                parts.append(
+                    print_csv_components(
+                        [values[fit_index]],
+                        [errors[fit_index]],
+                    )
+                )
+
+            header, row = self.prepare_globcsv_row(
+                names,
+                ''.join(parts),
+                krun,
+                include_chi2=(krun == 0),
+            )
+            rows.append(row)
+
+        path = Path(self.suite.__csvpath__) / (
+            f'U_{modelname}.{version}.csv'
+        )
+
+        if path.exists():
+            path.replace(str(path) + '~')
+
+        path.write_text(
+            header + ''.join(rows),
+            encoding='utf-8',
+        )
+
+        return str(path)
 
     def calib(self):
         """

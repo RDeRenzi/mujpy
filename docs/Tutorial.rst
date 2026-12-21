@@ -71,14 +71,14 @@ A new row of widgets appears. New info has appeared in the fist two widget rows,
 
 .. image:: _static/Mudashed-1.png
 
-Type your chosen model acronym in the box, e.g. ``almg``, calibrate :math:`\alpha`, and press ``Enter``. The model editor appears. 
+Type your chosen model acronym in the box, e.g. ``almg``, the simplest model to calibrate :math:`\alpha`, and press ``Enter``. The model editor appears. 
 
 .. image:: _static/Mudashed-2.png 
 
 * Component `al`, on the left side has one parameter :math:`\alpha`. Select a guess value, say 1.0. Forget Flag and Function, for now. 
 * `mg` is a precessing component with Gaussian damping. Parameter names are self evident, `B` is mT, :math:`\phi` degrees. The figure has easonable guess values. Chech the FR box, fit range and binning, and press Fit to get your minimization. 
 
-The gui switched to the log tab to show a printed log and a plot appeared. Notice that one `mg` component is not good enough, explore the plot and the log! Read below and see :ref:`Reference` for more details on the model editor (but be patient, it's WIP!)
+The gui switched to the log tab to show a printed log and a plot appeared. Notice that one `mg` component is not good enough, explore the plot and the log! Read below and see :ref:`Reference` for more details on the model editor.
 
 .. _demos:
 
@@ -143,6 +143,10 @@ in the terminal. Execute e.g. test 0 (A1 almgml) by
 
 .. warning::
         the test timings includes your watch time on the plot! It is not very significant.
+
+Parameter plots
+~~~~~~~~~~~~~~~
+Fits generate logs in the log tab, in the cache folder and in CSV files that can be used to produce plots. After fits have been performed simple plots,described in :ref:`Reference`, are available in the Plots tab. 
 
 Voila option
 ~~~~~~~~~~~~

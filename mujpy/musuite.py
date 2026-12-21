@@ -280,6 +280,8 @@ class suite(object):
         title = get_title(run_)
         self.console(f'{filename_short} loaded, run {runs_added}: {title}')
 
+        self._resize_backgrounds()
+
         if self._the_runs_[0][0].get_facility().upper() != 'ISIS':
             # only needed for string (background per bin) which is 0!
             tup = (0,self.histoLength,1)
@@ -287,6 +289,24 @@ class suite(object):
             self.console(string)#
 
         return True, ''
+
+    def _resize_backgrounds(self):
+        """Resize background storage, preserving existing run rows."""
+        from numpy import zeros
+
+        nruns = self.nruns
+        numhis = self.numhis if nruns else getattr(self, 'numhis', 0)
+
+        for name in ('back_f', 'back_b'):
+            previous = getattr(self, name, None)
+            backgrounds = zeros((nruns, numhis))
+
+            if previous is not None:
+                rows = min(previous.shape[0], nruns)
+                columns = min(previous.shape[1], numhis)
+                backgrounds[:rows, :columns] = previous[:rows, :columns]
+
+            setattr(self, name, backgrounds)
 
     def load_runs(self,runs):
         """
@@ -312,7 +332,7 @@ class suite(object):
                     return string
                 else:
                     runs = ', '.join([self.runs[k][0] for k in range(k)])
-                    string += f'\nWarning: loaded runs {runs}, run {sef.runs[k][0]} not loaded'
+                    string += f'\nWarning: loaded runs {runs}, run {self.runs[k][0]} not loaded'
                     for j in range(self.nruns-1,k-1,-1):
                         self.runs.pop(j)
                     self.nruns = k
@@ -821,8 +841,6 @@ class suite(object):
         per_counter_t0 = self.datafile[-3:] in ('bin', 'mdu', 'oot')
         subtract_background = per_counter_t0 and not self.LEM_back_subt
 
-        self.back_f = zeros(self.numhis)
-        self.back_b = zeros(self.numhis)
         runs = self._the_runs_[krun]
 
         def collect_counts(counters, backgrounds):
@@ -866,11 +884,11 @@ class suite(object):
 
         yfc, eyfc, string_f = collect_counts(
             self.grouping[kgroup]['forward'],
-            self.back_f,
+            self.back_f[krun],
         )
         ybc, eybc, string_b = collect_counts(
             self.grouping[kgroup]['backward'],
-            self.back_b,
+            self.back_b[krun],
         )
 
         string = f' {string_f} [-] {string_b} || '

@@ -235,7 +235,7 @@ Next, use these global parameters in the model parameter functions: all global p
 
 Check the figure below for global parameters and model functions. This is an A21 ``almg`` fit (notice, not ``alml`` as before).
 
-* for B21 the same fit is performed sequentially on a runlist, simply extend your runlist. Remember to press ``RL`` each time you add a run. The same model applies (the same json file).
+* for B21 the same fit is performed sequentially on a runlist, simply extend your runlist. Remember to press ``RL`` each time you add a run. Here, an ``almgml`` model is implemented. A21 and B21 fits share the same json file.
 
 .. image:: _static/global_box-1.png
 
@@ -246,7 +246,7 @@ C1,C2 fits
 A single cost function sums normalized :math:`\chi^2` from all asymmetries in the suite, yielding a single reduced :math:`\chi^2`. A temperature scan will requires local (T dependent) parameters. Hit the global fit toggle from a B1 or a B20 fit, set the number of parameters, press LM. The global parameter dropdowns also allow the ``#`` flag (besides ``~`` and ``!``). 
 
 If at least one global parameter is given this flag the fit is C1, if its on a single group, or C2, if multiple roups are present. 
-This tells mudashed that the corresponding parameter, say index 5,  must be replicated for each run in the suite. At least one model parameter will be assigned to this global parameter index (by the function ``p[5]``) and it will be translated in its run-specific replica for each asymmetry in the suite. Notice in the ``almgml`` example below:
+This tells mudashed that the corresponding parameter, say index 5,  must be replicated for each run in the suite. At least one model parameter will be assigned to this global parameter index (by the function ``p[5]``) and it will be translated in its run-specific replica for each asymmetry in the suite. Notice in the example below (same ``almgml`` model as the previous B21 fit):
 
 .. image:: _static/C2.png
 
@@ -258,7 +258,21 @@ This tells mudashed that the corresponding parameter, say index 5,  must be repl
 * as before, the semicolon ``;`` in the function separates assignments to successive groups (either a single assignment or as many as the groups are allowed)
 * Let's count the actual Minuit parameters siz (9-3) are true global parameters, the remaining three are replicated for 5 runs, for a total of 21 free parameters.
 
-Double check! Press Fit when ready. Syntax undergoes some chacke and may give rise to a Dialog error message. Correct and try again. 
+Double check! Press Fit when ready. Syntax undergoes some chacke and may give rise to a Dialog error message. Correct and try again.
+
+Parameter plots
+***************
+Plots produce CSV files in the csv folder, with selected run information, best-fit values and their stds. You can read them directly with excel and most plotting libraries. Simple plots can be obtained in the Plots tab. First select the csv file. Filenames include the model acronym, version tag and fit_type (A1, ..., C2). A prepended U indicates that global parameters are listed. If it is absent model parameters are listed. When you choose a file six select dropdowns appear. 
+
+.. image:: _static/Plots.png
+
+You can 
+
+* select a parameter by mouse-(right)-click
+* select multiple parameters by  Ctrl-click previously unselected parameters 
+* unselect by Ctrl-click on a selected parameter
+* select exclusively one of the following compact panel geometries 1,1x2,2x1,3x1,2x2,3x2
+* press Plot
 
 Details
 -------
@@ -498,7 +512,7 @@ Push a new branch to github if you are happy and email the author with details.
 FFT checkbox
 ------------
 
-[Sorry, FFT is presently missing in v3.1.2]
+[Sorry, FFT will become operative before v3.1.4]
 
 Selects subtracted components for the FFT. E.g. assume best fit model ``blmgmg`` with the first two components checked and the last unchecked. The FFT of Residues will show the Fast Fourier Transform of the data *minus* the model function for the first two components.  
 

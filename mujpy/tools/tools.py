@@ -2141,6 +2141,80 @@ def stringify_groups(groups,joinch='_'):
         strgrp.append(stringify_group(group))
     return joinch.join(strgrp)
 
+def append_log(file_log, record, nrun, fgroup, bgroup, wa='a'):
+    """Replace matching run/group records, or append a new record to log file"""
+    from pathlib import Path
+
+    separator = ' ' + 85 * '_' + '\n'
+    path = Path(file_log)
+
+    if wa == 'a' and path.exists():
+        old_text = path.read_text(encoding='utf-8')
+    else:
+        old_text = ''
+
+    blocks = old_text.split(separator)[1:]
+    new_block = record[len(separator):]
+
+    run_tag = f'| Run {nrun}:'
+    group_tag = f'group: {fgroup} - {bgroup}      offs ='
+
+    updated = []
+    replaced = False
+
+    for block in blocks:
+        header = block.split('\n', 1)[0]
+        matches = header.startswith(run_tag) and group_tag in header
+
+        if matches:
+            if not replaced:
+                updated.append(new_block)
+                replaced = True
+            # Discard any further duplicates of this run/group.
+        else:
+            updated.append(block)
+
+    if not replaced:
+        updated.append(new_block)
+
+    path.write_text(
+        separator + separator.join(updated),
+        encoding='utf-8',
+    )
+
+def append_global_log(file_log, record, nrun):
+    """Replace a complete run record, removing duplicates, or append it to a global log."""
+    from pathlib import Path
+
+    separator = ' ' + 96 * '_' + '\n'
+    path = Path(file_log)
+
+    old_text = path.read_text(encoding='utf-8') if path.exists() else ''
+    blocks = old_text.split(separator)[1:]
+    new_block = record[len(separator):]
+    run_tag = f'| Run {nrun}:'
+
+    updated = []
+    replaced = False
+
+    for block in blocks:
+        header = block.split('\n', 1)[0]
+
+        if header.startswith(run_tag):
+            if not replaced:
+                updated.append(new_block)
+                replaced = True
+        else:
+            updated.append(block)
+
+    if not replaced:
+        updated.append(new_block)
+
+    path.write_text(
+        separator + separator.join(updated),
+        encoding='utf-8',
+    )
+
 def rshp(y):
     '''
     reshape numpy array from suite to plot shape
@@ -2449,24 +2523,24 @@ def value_error_csv(value,error):
 
 def version_flag(mufit_method):
     """
-    generates a string with the fit type A1-C2
+    generates a string with the fit types AB1, AB20, AB21, C1, C2
     
     included in the log and csv filename version 
     
     Used in mufit
     """
     if mufit_method.A1() or mufit_method.A1_calib():
-        return "A1"
+        return "AB1"
     elif mufit_method.A20() or mufit_method.A20_calib():
-        return "A20"
+        return "AB20"
     elif mufit_method.A21() or mufit_method.A21_calib():
-        return "A21"
+        return "AB21"
     elif mufit_method.B1() or mufit_method.B1_calib():
-        return "B1"
+        return "AB1"
     elif mufit_method.B20() or mufit_method.B20_calib():
-        return "B20"
+        return "AB20"
     elif mufit_method.B21() or mufit_method.B21_calib():
-        return "B21"
+        return "AB21"
     elif mufit_method.C1() or mufit_method.C1_calib():
         return "C1"
     elif mufit_method.C2() or mufit_method.C2_calib():
@@ -2851,8 +2925,8 @@ def pardicts2widgets(pardicts,flags,NG,observe):
     gbt_style = "<style>.gbt_input input { background-color:#FFDAB9 !important; }</style>"
     glotitle.add_class('gbt_input')
     global_title = HBox([hspacer,HTML(gbt_style),glotitle,hspacer])
-    keys = ['p[k]','name','value','flag','error','limits','\u2003+-plt','par>0']
-    keylen = ['5%','10%','20.5%','9%','16%','19%','10%','8%']
+    keys = ['p[k]','name','value','flag','error','limits','add/del','par>0']
+    keylen = ['5%','10%','20.5%','9%','16%','17%','11%','8%']
     labels = [Label(value=key,layout=Layout(width=klen)) for key,klen in zip(keys,keylen)]
     n_columns = NG//2+NG%2
     
@@ -2889,7 +2963,7 @@ def glob2widgets(kp,pardict,flags,keylen,callback):
 
     from ipywidgets.widgets import HBox, Label, Combobox, FloatText, Dropdown, Text, Checkbox, Layout
     
-    drop = Dropdown(value='+-',options = ['+-','add','del','0','1','2','3','4','5'],tooltip='del,add\nor subplot\npar {}'.format(kp),layout=Layout(width=keylen[6]))
+    drop = Dropdown(value='+-',options = ['+-','add','del'],tooltip='del,add\nor subplot\npar {}'.format(kp),layout=Layout(width=keylen[6]))
     drop.observe(callback,names='value')
     combobox = Combobox(options=['α','λ','σ','φ','Δ','β','θ','δ','ν','τ'], #placeholder='ty+sel',
              value=pardict['name'],layout=Layout(width=keylen[1]))

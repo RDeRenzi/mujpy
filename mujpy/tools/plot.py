@@ -1145,3 +1145,152 @@ def display_anim(anima, run_title, init_anima, delay, out, fig):
 
     return anim
 
+# DOCGROUPS csv plot
+
+def plot_csv_errorbars(file_csv, x_name, panels, fig=None):
+    """
+    Plot selected CSV columns with errors from their following columns.
+
+    panels[row][column] contains the selected Y column names.
+    Returns the figure, reusing it when possible.
+    """
+    from csv import reader
+    from numpy import genfromtxt, isfinite, nan
+    from matplotlib.pyplot import figure, fignum_exists
+    from os.path import basename
+    from re import sub
+
+    def clean_label(name):
+        # Remove prefixes such as "5.", "5 " or "#0.".
+        name = sub(
+            r'^\s*#?\d+(?:\.\s*|\s+)', '', name
+        ).strip()
+
+        # Normalize the sigma spelling and literal Unicode identifiers.
+        name = name.replace(r'\sigmas', r'\sigma')
+        for code, symbol in (
+            ('U+039B', 'Λ'),
+            ('U+03BB', 'λ'),
+            ('U+03C3', 'σ'),
+        ):
+            name = name.replace(code, symbol)
+
+        return name
+
+    decay_prefixes = (
+        'λ', 'σ', 'Λ',
+        r'$\lambda', r'$\sigma', r'$\Lambda',
+    )
+
+
+    with open(file_csv, newline='', encoding='utf-8-sig') as source:
+        columns = [name.strip() for name in next(reader(source))]
+
+    x_index = columns.index(x_name)
+    needed = {x_index}
+    selections = []
+
+    for row, panel_row in enumerate(panels):
+        for column, names in enumerate(panel_row):
+            for name in names:
+                index = columns.index(name)
+
+                if index + 1 >= len(columns):
+                    raise ValueError(f'No following error column for {name}')
+
+                selections.append((row, column, name, index))
+                needed.update((index, index + 1))
+
+    # Read only the required numeric columns.
+    needed = sorted(needed)
+    data = genfromtxt(
+        file_csv,
+        delimiter=',',
+        skip_header=1,
+        usecols=needed,
+        filling_values=nan,
+        ndmin=2,
+        encoding='utf-8-sig',
+        loose=False,
+    )
+    column_data = {
+        index: data[:, position]
+        for position, index in enumerate(needed)
+    }
+    x = column_data[x_index]
+
+    # Validate all curves before creating or clearing the figure.
+    curves = []
+
+    for row, column, name, index in selections:
+        y = column_data[index]
+        error = column_data[index + 1]
+        valid = isfinite(x) & isfinite(y) & isfinite(error)
+
+        if not valid.any():
+            raise ValueError(f'No complete numeric points for {name}')
+
+        if (error[valid] < 0).any():
+            raise ValueError(f'Negative uncertainties for {name}')
+
+        curves.append((
+            row, column, name,
+            x[valid], y[valid], error[valid],
+        ))
+
+    nrows, ncols = len(panels), len(panels[0])
+
+    # A previously closed figure must be recreated.
+    if fig is not None:
+        number = getattr(fig, 'number', None)
+        if (
+            number is None
+            or not fignum_exists(number)
+            or figure(number) is not fig
+        ):
+            fig = None
+
+    if fig is None:
+        fig = figure(
+            figsize=(4.5 * ncols, 3 * nrows),
+            layout='tight',
+        )
+    else:
+        fig.clear()
+        fig.set_size_inches(4.5 * ncols, 3 * nrows)
+
+    axes = fig.subplots(
+        nrows, ncols,
+        sharex=True,
+        squeeze=False,
+    )
+
+    for row, column, name, xx, yy, ee in curves:
+        axes[row, column].errorbar(
+            xx,
+            yy,
+            yerr=ee,
+            fmt='o',
+            capsize=2,
+            label=clean_label(name),
+        )
+    for row, panel_row in enumerate(panels):
+        for column, names in enumerate(panel_row):
+            ax = axes[row, column]
+            labels = [clean_label(name) for name in names]
+
+            if all(label.startswith('B') for label in labels):
+                ax.set_ylabel('Field[mT]')
+
+            elif all(label.startswith(decay_prefixes) for label in labels):
+                ax.set_ylabel(r'Decay rates [$\mu$s$^{-1}$]')
+
+            ax.legend()
+
+    for ax in axes[-1]:
+        ax.set_xlabel(clean_label(x_name))
+
+    fig.suptitle(basename(file_csv))
+    fig.canvas.draw_idle()
+
+    return fig

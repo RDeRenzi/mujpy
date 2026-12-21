@@ -423,6 +423,7 @@ class dashed(object):
             show_hide_tab(overlay,self.on_modal_display_change,self.tab)
             return
 
+        self._refresh_csv_selection()
         guess = False
         self.do_plot(guess) # 
 
@@ -979,14 +980,14 @@ class dashed(object):
 
         if not model: # model cannot be empty
             overlay = ipyw_warning_dial(title = 'Empty model',
-                                        message = 'acronym {} empty.\nSee Help tab'.format(model))
+                                        message = 'acronym {} empty.\nSee About tab'.format(model))
             show_hide_tab(overlay,self.on_modal_display_change,self.tab)
             self.command_box.children[0].children[3].value=""
             return
 
         if not validmodel(model):
             overlay = ipyw_warning_dial(title = 'Wrong model syntax',
-                                        message = 'acronym {} empty or with invalid components!\nSee Help tab'.format(model))
+                                        message = 'acronym {} empty or with invalid components!\nSee About tab'.format(model))
             show_hide_tab(overlay,self.on_modal_display_change,self.tab)
             return
         
@@ -1474,6 +1475,187 @@ class dashed(object):
                 string = 'Loaded 0 files in {}'.format(datapath)
             self.fetch_box.children[1].value = string
 
+    def _csv_directory(self):
+        """Return the suite's CSV folder, or the startup fit folder."""
+        from pathlib import Path
+
+        suite = getattr(self, 'suite', None)
+        folder = getattr(suite, '__csvpath__', None)
+
+        return Path(folder) if folder else Path(self.startuppath) / 'fit'
+
+
+    def _refresh_csv_selection(self):
+        """Show the selector once CSV files are available."""
+        folder = self._csv_directory()
+        available = folder.is_dir() and any(
+            path.is_file() for path in folder.glob('*.csv')
+        )
+
+        self.csv_notice.layout.display = 'none' if available else ''
+        self.csv_select_button.layout.display = '' if available else 'none'
+
+
+    def _on_csv_selected(self, button):
+        """Read the selected CSV's header and populate the axis selectors."""
+        from csv import reader, Error
+        from html import escape
+
+        if button is not None:  # Cancel button.
+            return
+
+        filename = self.csv_select_button.value
+
+        try:
+            with open(filename, newline='', encoding='utf-8-sig') as source:
+                columns = next(reader(source), [])
+
+            columns = [column.strip() for column in columns]
+
+            if not columns:
+                raise ValueError('The CSV file is empty')
+
+        except (OSError, UnicodeError, Error, ValueError) as exc:
+            self.csv_file_label.value = escape(str(exc))
+            return
+
+        self.csv_path = filename
+        from re import sub
+
+        def is_std(name):
+            # Remove the column number before checking the name.
+            name = sub(r'^\s*#?\d+(?:\.\s*|\s+)', '', name).strip()
+            return name.startswith('e_')
+
+        selectable = [name for name in columns if not is_std(name)]
+
+        self.csv_columns = columns
+        self.csv_x.options = selectable
+
+        for selectors in self.csv_y_selectors:
+            for selector in selectors:
+                selector.options = selectable
+                selector.value = ()
+
+        self._on_csv_axes_change()
+#---
+
+        self.csv_file_label.value = f'<b>CSV:</b> {escape(filename)}'
+        self.csv_axes_box.layout.display = 'flex'
+        
+    def _csv_panel_shape(self):
+        """Return the selected rectangular subplot shape."""
+        occupied = {
+            (row, column)
+            for row, selectors in enumerate(self.csv_y_selectors)
+            for column, selector in enumerate(selectors)
+            if selector.value
+        }
+
+        if not occupied:
+            raise ValueError('Select Y columns in at least one panel.')
+
+        nrows = max(row for row, column in occupied) + 1
+        ncols = max(column for row, column in occupied) + 1
+
+        rectangle = {
+            (row, column)
+            for row in range(nrows)
+            for column in range(ncols)
+        }
+
+        if occupied != rectangle:
+            raise ValueError(
+                'Fill a rectangle starting at the top-left panel, '
+                'without empty panels inside it. Ctrl-click to deselect a parameter'
+            )
+
+        return nrows, ncols
+
+
+    def _on_csv_axes_change(self, change=None):
+        """Validate the selections and update the Plot button."""
+        self.csv_plot_button.disabled = True
+        self.csv_plot_shape = None
+
+        try:
+            shape = self._csv_panel_shape()
+        except ValueError as exc:
+            self.csv_layout_status.value = str(exc)
+            return
+
+        if self.csv_x.value is None:
+            self.csv_layout_status.value = 'Select an X column.'
+            return
+
+        self.csv_plot_shape = shape
+        self.csv_layout_status.value = f'{shape[0]} × {shape[1]} panels'
+        self.csv_plot_button.disabled = False
+    
+    def _draw_csv_plot(self, filename, x_name, panels):
+        """Create/update the CSV figure and return it to the dispatcher."""
+        from mujpy.tools.plot import plot_csv_errorbars
+        from html import escape
+
+        try:
+            self.csv_figure = plot_csv_errorbars(
+                filename,
+                x_name,
+                panels,
+                fig=getattr(self, 'csv_figure', None),
+            )
+        except Exception as exc:
+            self.csv_layout_status.value = escape(f'Plot error: {exc}')
+            raise
+
+        self.csv_layout_status.value = 'Plot updated.'
+        return self.csv_figure
+
+
+    def _on_csv_plot(self, button):
+        """Read the axis selections and request the plot."""
+        from functools import partial
+        from matplotlib import get_backend
+        from matplotlib.pyplot import ioff
+        from IPython.display import display
+        from html import escape
+
+        try:
+            nrows, ncols = self._csv_panel_shape()
+
+            panels = [
+                [
+                    self.csv_y_selectors[row][column].value
+                    for column in range(ncols)
+                ]
+                for row in range(nrows)
+            ]
+
+            draw = partial(
+                self._draw_csv_plot,
+                self.csv_path,
+                self.csv_x.value,
+                panels,
+            )
+
+            dispatcher = getattr(self, '_qt_dispatcher', None)
+
+            if dispatcher is not None:
+                dispatcher.submit(draw)
+            else:
+                with ioff():
+                    fig = draw()
+
+                backend = get_backend().lower()
+                is_widget = 'ipympl' in backend or backend == 'widget'
+
+                self.csv_plot_output.clear_output(wait=True)
+                with self.csv_plot_output:
+                    display(fig.canvas if is_widget else fig)
+
+        except Exception as exc:
+            self.csv_layout_status.value = escape(f'Plot error: {exc}')
+
     def board(self):
         '''
         gui entry point, draws the gui editor in 3 stages: suite, model selection, editor
@@ -1490,7 +1672,7 @@ class dashed(object):
 
         from ipywidgets.widgets import Output, ToggleButtons, Button, Label, Layout, Text, IntText
         from ipywidgets.widgets import Dropdown, FloatText, HBox, VBox, HTML, Box, Image, Textarea
-        from ipywidgets.widgets import Tab
+        from ipywidgets.widgets import Tab, SelectMultiple
         from mujpy.musuite import suite
         from mujpy._version import __version__ as version
         from mujpy.tools.tools import _available_components_, ipyw_path_file_dial, ValueButton
@@ -1519,7 +1701,7 @@ class dashed(object):
 # initiate gui first stage
 ##########################   
         """
-        tabs Fit Log Help About
+        tabs Fit Log Dialogs Plots About
         info [SD] Text^ [PD] Text^ [TT] Text^ [CM] Text^ [NS] Text^ [MB] Text^ 
              [3]  15    [3]  15         20         20         10         10    tot 90
              [GR] Text α FloatText [GR] Text α FloatText
@@ -1802,13 +1984,113 @@ class dashed(object):
                                         fetch_button         
                                     ]),
                           Textarea(value='Here you may fetch PSI data files.\nAlready have them? Click on Fit tab and selected data/ path',disabled=True,layout=Layout(width='900px',height='160px'))])
-        help_box = Textarea(
-                            disabled=True, # Prevents users from editing the text
-                            layout=Layout(width='900px',height='660px'))
-        help_text = 'Available components,  by unique two letters, and their Minuit parameters, (x is a time array [μs])'
-        for c in _available_components_():
-            help_text += '\n{}: {}'.format(c['name'],c['tip'].replace('\n    ',' ',2)) 
-        help_box.value = help_text
+
+        self.csv_x = Dropdown(
+            description='X:',
+            options=[],
+            layout=Layout(width='300px'),
+        )
+#-------------------
+        from ipywidgets import GridBox, SelectMultiple, HTML, VBox
+
+        self.csv_y_selectors = []
+        panel_boxes = []
+
+        for row in range(3):
+            selectors = []
+
+            for column in range(2):
+                selector = SelectMultiple(
+                    options=[],
+                    rows=5,
+                    layout=Layout(width='100%'),
+                )
+                selector.observe(
+                    self._on_csv_axes_change,
+                    names='value',
+                )
+
+                selectors.append(selector)
+                panel_boxes.append(VBox([
+                    HTML(value=f'<b>Panel {row + 1}, {column + 1}</b>'),
+                    selector,
+                ]))
+
+            self.csv_y_selectors.append(selectors)
+
+        self.csv_y_grid = GridBox(
+            children=panel_boxes,
+            layout=Layout(
+                grid_template_columns='repeat(2, 1fr)',
+                grid_gap='10px',
+                width='100%',
+            ),
+        )
+
+        self.csv_layout_status = HTML()
+        self.csv_x.observe(self._on_csv_axes_change, names='value')
+
+        self.csv_axes_box = VBox([
+            self.csv_x,
+            self.csv_y_grid,
+            self.csv_layout_status,
+        ])
+        self.csv_axes_box.layout.display = 'none'
+#-------------------
+        #self.csv_y = SelectMultiple(
+        #    description='Y:',
+        #    options=[],
+        #    rows=10,
+        #    layout=Layout(width='400px'),
+        #)
+        self.csv_plot_button = Button(description='Plot')
+        self.csv_plot_output = Output(
+            layout=Layout(width='100%')
+        )
+        self.csv_plot_button.on_click(self._on_csv_plot)
+
+#--------------
+        self.csv_notice = HTML(
+            value=(
+                'Selection will be available after successful '
+                'sequential or global fits have been performed.'
+            )
+        )
+        self.csv_file_label = HTML()
+
+        # Use the same ValueButton class as your other file selectors.
+        self.csv_select_button = ValueButton(
+            description='Select CSV',
+            tooltip='Select a CSV file from the fit folder',
+        )
+
+        self.csv_modal, self.csv_select_button = ipyw_path_file_dial(
+            self.csv_select_button,
+            self._on_csv_selected,
+            path=lambda: self._csv_directory(),
+            filter_pattern=['*.csv'],
+            title='<b>Select CSV:</b>',
+        )
+
+        # self.csv_axes_box = HBox([self.csv_x, self.csv_y])
+        self.csv_axes_box.layout.display = 'none'
+
+        # Enable this later when we implement its plotting callback.
+        self.csv_plot_button.disabled = True
+
+        self.csv_plot_box = VBox([
+            self.csv_notice,
+            self.csv_select_button,
+            self.csv_file_label,
+            self.csv_axes_box,
+            self.csv_plot_button,
+            self.csv_plot_output,
+            self.csv_modal,
+        ])
+
+        self._refresh_csv_selection()
+#--------------
+
         logo_file = resources.files('mujpy.logo').joinpath("logo.png")
         logo_image = logo_file.read_bytes()
         logo = Box([Image(value=logo_image)],layout=Layout(width='114px',height='100px'))
@@ -1826,16 +2108,32 @@ class dashed(object):
         about_text += "\ncgi-bin fetch and ideas: Z. Salman"
         about_text += "\nroot by uproot (muroot2py wrapper)"
         about_text += "\nnexus by nexusformat /muisis2py wrapper)"
-
+        about_text += "\n_________________________________________________"
+        about_text += '\n\nMinuit parameters for available components (two unique letters)\n(x is a time array [μs])'
+        for c in _available_components_():
+            about_text += '\n{}: {}'.format(c['name'],c['tip'].replace('\n    ',' ',2))
         about = HBox([logo,Textarea(
             value = about_text,
             disabled=True, # Prevents users from editing the text
-            layout=Layout(width='786px',height='160px')           #,height='250px' # Height constraint triggers the scrollbar
+            layout=Layout(width='786px',height='360px')           #,height='250px' # Height constraint triggers the scrollbar
             )],layout=Layout(width='900px'))
         dialog = VBox([LG_modal,DL_modal,self.LF_modal,HBox([])],layout=Layout(width='786px',height='100%'))
-        self.tab = Tab([dash,self.fetch_box,self.logtab_box,dialog,help_box,about],layout=Layout(width='940px'))
+        self.tab = Tab(
+            [
+                dash,
+                self.fetch_box,
+                self.logtab_box,
+                dialog,
+                self.csv_plot_box,
+                about,
+            ],
+            layout=Layout(width='940px'),
+        )
+        self.tab.titles = [
+            'Fit', 'Fetch data', 'Log', 'Dialogs',
+            'Plots', 'About',
+        ]
         self.tab.add_class(custom_css)
-        self.tab.titles = ['Fit','Fetch data','Log','Dialogs','Help','About']
         self.tab.selected_index = 0
         with self._gui_output:
             display(self.tab)
