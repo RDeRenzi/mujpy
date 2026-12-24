@@ -2734,13 +2734,14 @@ def check_multigroup(group,alpha,numhis):
         text += '\nGroup syntax error:\ncheck: {}, α = {}'.format(group,alpha)
         return text
 
-def widg2pardicts(global_box):
+def widg2pardicts(global_box,edit=False):
     """
     validates and transforms global_box widgets into dashboard["globpardicts_guess"]
 
     input::
 
         global_box      self.global_box widget container
+        edit            False (default), True skips checks
 
     validates global::
 
@@ -2767,7 +2768,7 @@ def widg2pardicts(global_box):
         parwidgs = global_box.children[1].children[k].children[1:]
         names = [parw.children[1].value for parw in parwidgs]
         no_name = [j for j,nam in enumerate(names) if nam=='']
-        if no_name:
+        if no_name and not edit:
             return pardicts, 0, "\n".join([f"global parameter {j+npar[k]}: empty name" for j in no_name])
         v_strings = [parw.children[2].value for parw in parwidgs]
         list_float_val = [aeval(vs) if vs[0]=='[' else [aeval(vs.replace(',','.'))] 
@@ -2775,13 +2776,13 @@ def widg2pardicts(global_box):
         values.extend([v[0] for v in list_float_val])
     # check across two columns
     duplicate_name = {nam for nam in names if names.count(nam)>1}
-    if duplicate_name: 
+    if duplicate_name and not edit: 
         return pardicts, 0, (f"Duplicate global parameter names: {duplicate_names}"
                             "\nChoose unique names, please")
     if any(
         a == b == c == 0
         for a, b, c in zip(values, values[1:], values[2:])
-        ): 
+        ) and not edit: 
         return pardicts, 0, ("Set all global guess values?"
                              "\nDetected >=3 consecutive 0"
                              "\n(if it is OK, change any of them to 0.001)") 
@@ -2792,6 +2793,8 @@ def widg2pardicts(global_box):
             value = parwidgs.children[2].value # string, can be '1.2' or '[1.2,3.2]'
             if value:
                 values = aeval(value) if value[0]=='[' else [aeval(value.replace(',','.'))]
+            elif edit:
+                values = [0.0] 
             else: # parwidgs.children[2].value is an empty string
                 return [], 0,  f'global parameter {k-1} empty value'
             for value in values:
@@ -2821,7 +2824,7 @@ def widg2pardicts(global_box):
                 invalid = invalid_err_lim(value,
                                       parwidgs.children[4].value,
                                       limits(parwidgs.children[5].value))  
-                if invalid: 
+                if invalid and not edit: 
                     return [],0, f'\nglobal parameter {kleft+k-1}:'+invalid
             pardict['name'] = parwidgs.children[1].value # string
             #value = parwidgs.children[2].value

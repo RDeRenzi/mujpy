@@ -268,7 +268,7 @@ Plots produce CSV files in the csv folder, with selected run information, best-f
 
 You can 
 
-* select a parameter by mouse-(right)-click
+* select a parameter by mouse-click
 * select multiple parameters by  Ctrl-click previously unselected parameters 
 * unselect by Ctrl-click on a selected parameter
 * select exclusively one of the following compact panel geometries 1,1x2,2x1,3x1,2x2,3x2

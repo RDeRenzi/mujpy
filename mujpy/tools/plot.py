@@ -1194,14 +1194,17 @@ def plot_csv_errorbars(file_csv, x_name, panels, fig=None):
         for column, names in enumerate(panel_row):
             for name in names:
                 index = columns.index(name)
-
-                if index + 1 >= len(columns):
-                    raise ValueError(f'No following error column for {name}')
-
                 selections.append((row, column, name, index))
-                needed.update((index, index + 1))
+                needed.add(index)
 
-    # Read only the required numeric columns.
+                if clean_label(name) != 'chi2_r':
+                    if index + 1 >= len(columns):
+                        raise ValueError(
+                            f'No following error column for {name}'
+                        )
+                    needed.add(index + 1)
+
+# Read only the required numeric columns.
     needed = sorted(needed)
     data = genfromtxt(
         file_csv,
@@ -1224,18 +1227,23 @@ def plot_csv_errorbars(file_csv, x_name, panels, fig=None):
 
     for row, column, name, index in selections:
         y = column_data[index]
-        error = column_data[index + 1]
-        valid = isfinite(x) & isfinite(y) & isfinite(error)
+        valid = isfinite(x) & isfinite(y)
+        error = None
+
+        if clean_label(name) != 'chi2_r':
+            error = column_data[index + 1]
+            valid &= isfinite(error)
+
+            if (error[valid] < 0).any():
+                raise ValueError(f'Negative uncertainties for {name}')
 
         if not valid.any():
             raise ValueError(f'No complete numeric points for {name}')
 
-        if (error[valid] < 0).any():
-            raise ValueError(f'Negative uncertainties for {name}')
-
         curves.append((
             row, column, name,
-            x[valid], y[valid], error[valid],
+            x[valid], y[valid],
+            error[valid] if error is not None else None,
         ))
 
     nrows, ncols = len(panels), len(panels[0])
@@ -1266,14 +1274,17 @@ def plot_csv_errorbars(file_csv, x_name, panels, fig=None):
     )
 
     for row, column, name, xx, yy, ee in curves:
-        axes[row, column].errorbar(
-            xx,
-            yy,
-            yerr=ee,
-            fmt='o',
-            capsize=2,
-            label=clean_label(name),
-        )
+        ax = axes[row, column]
+        label = clean_label(name)
+
+        if ee is None:
+            ax.plot(xx, yy, 'o', label=label)
+        else:
+            ax.errorbar(
+                xx, yy, yerr=ee,
+                fmt='o', capsize=2, label=label,
+            )
+
     for row, panel_row in enumerate(panels):
         for column, names in enumerate(panel_row):
             ax = axes[row, column]
@@ -1293,4 +1304,222 @@ def plot_csv_errorbars(file_csv, x_name, panels, fig=None):
     fig.suptitle(basename(file_csv))
     fig.canvas.draw_idle()
 
+    return fig
+
+def plot_stacked_fits(the_fit, run_indices, group_indices,
+                      tup, offset=0.1, fig=None):
+    """Plot selected asymmetries and fits with offsets and scan labels."""
+
+    from numpy import asarray, atleast_2d, isfinite, mean
+    from matplotlib.pyplot import figure, fignum_exists
+    from difflib import SequenceMatcher
+    from re import match
+    from mujpy.tools.tools import get_title
+
+    suite = the_fit.suite
+    model = the_fit.the_model
+
+    run_indices = tuple(run_indices)
+    group_indices = tuple(group_indices)
+    nruns = suite.nruns
+    ngroups = len(suite.groups)
+
+    if not run_indices or not group_indices:
+        raise ValueError('Select at least one run and one group.')
+
+    if any(k < 0 or k >= nruns for k in run_indices):
+        raise ValueError('A selected run is outside the fitted suite.')
+
+    if any(k < 0 or k >= ngroups for k in group_indices):
+        raise ValueError('A selected group is outside the fitted suite.')
+
+    start, stop, pack = tup
+
+    if not (0 <= start < stop <= len(suite.time)) or pack < 1:
+        raise ValueError(
+            'Range must satisfy 0 <= start < stop <= number of bins, '
+            'with pack >= 1.'
+        )
+
+    if pack > stop - start:
+        raise ValueError('Packing exceeds the selected range.')
+
+    if not isfinite(offset):
+        raise ValueError('Y offset must be finite.')
+
+    # Prepare the full suite before selecting run/group pairs.
+    model._rebin_(tup, the_fit.lastfits)
+
+    t = asarray(model._x_)
+    y = atleast_2d(model._y_)
+    e = atleast_2d(model._e_)
+    f = atleast_2d(model._add_plot_(t, the_fit.lastfits))
+
+    if t.ndim != 1:
+        raise ValueError(f'Expected 1-D time, got shape {t.shape}.')
+
+    expected = (nruns * ngroups, t.size)
+
+    if any(a.shape != expected for a in (y, e, f)):
+        raise ValueError(
+            f'Expected data, errors and theory of shape {expected}; '
+            f'got {y.shape}, {e.shape}, {f.shape}.'
+        )
+
+    pairs = [
+        (krun, kgroup)
+        for krun in run_indices
+        for kgroup in group_indices
+    ]
+    rows = [krun * ngroups + kgroup for krun, kgroup in pairs]
+
+    y, e, f = y[rows], e[rows], f[rows]
+
+    # Extract the numeric value and its unit from run metadata.
+    def value_and_unit(text):
+        result = match(
+            r'\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)'
+            r'(?:[eE][-+]?\d+)?)\s*(.*?)\s*$',
+            str(text),
+        )
+        if result is None:
+            raise ValueError(f'Cannot read metadata value: {text!r}')
+
+        return float(result.group(1)), result.group(2)
+
+    scan = getattr(the_fit, 'scan', None) or 'Run #'
+    scan_kind = scan[0]
+    scan_kind = str(scan_kind).strip().upper()
+
+    def scan_label(krun):
+        run = suite._the_runs_[krun][0]
+
+        if scan_kind == 'T':
+            temperature, unit = value_and_unit(run.get_temp())
+            if unit != 'K':
+                raise ValueError(f'Unexpected temperature unit: {unit!r}')
+            return f'T={temperature:.1f}K'
+
+        if scan_kind == 'B':
+            field, unit = value_and_unit(run.get_field())
+            conversion = {'G': 0.1, 'mT': 1.0, 'T': 1000.0}
+
+            if unit not in conversion:
+                raise ValueError(f'Unexpected field unit: {unit!r}')
+
+            return f'B={field * conversion[unit]:.1f}mT'
+
+        numbers = '+'.join(str(n) for n in suite.runs[krun])
+        return f'#{numbers}'
+
+    labels = [scan_label(krun) for krun, kgroup in pairs]
+
+    # Retain common title words in their original order.
+    titles = [
+        get_title(suite._the_runs_[krun][0]).split()
+        for krun in run_indices
+    ]
+    common = titles[0]
+
+    for words in titles[1:]:
+        matcher = SequenceMatcher(None, common, words, autojunk=False)
+        common = [
+            word
+            for block in matcher.get_matching_blocks()
+            for word in common[block.a:block.a + block.size]
+        ]
+
+    common_title = ' '.join(common)
+
+    group_labels = [
+        f"{suite.groups[k]['forward']} - {suite.groups[k]['backward']}"
+        for k in group_indices
+    ]
+    group_text = (
+        'Group ' if len(group_labels) == 1 else 'Groups '
+    ) + '; '.join(group_labels)
+
+    title = ' | '.join(
+        text for text in (common_title, group_text) if text
+    )
+
+    # Reuse the figure while its window remains registered.
+    if fig is not None:
+        number = getattr(fig, 'number', None)
+
+        if (
+            number is None
+            or not fignum_exists(number)
+            or figure(number) is not fig
+        ):
+            fig = None
+
+    if fig is None:
+        fig = figure(figsize=(6, 6), layout='tight')
+    else:
+        fig.clear()
+
+    ax = fig.subplots()
+    annotations = []
+
+    # Position each annotation at the average of the final 10% of its fit.
+    tail = max(1, t.size // 10)
+
+    for k, label in enumerate(labels):
+        displacement = k * offset
+
+        line, = ax.plot(t, f[k] + displacement)
+        color = line.get_color()
+
+        ax.errorbar(
+            t,
+            y[k] + displacement,
+            yerr=e[k],
+            fmt='.',
+            markersize=3,
+            elinewidth=0.8,
+            color=color,
+        )
+
+        annotation = ax.annotate(
+            label,
+            xy=(t[-1], mean(f[k, -tail:]) + displacement),
+            xytext=(8, 0),
+            textcoords='offset points',
+            ha='left',
+            va='center',
+            fontsize=12,
+            color=color,
+            annotation_clip=False,
+        )
+
+        # Reserve horizontal space explicitly below.
+        annotation.set_in_layout(False)
+        annotations.append(annotation)
+
+    ax.set_xlabel(r'Time [$\mu$s]', fontsize=14)
+    ax.set_ylabel('Asymmetry + offset', fontsize=14)
+    ax.tick_params(axis='both', labelsize=12)
+    ax.margins(x=0.01, y=0.03)
+    fig.suptitle(title, fontsize=14)
+
+    # Measure the annotations and extend X only enough to contain them.
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+
+    label_width = max(
+        annotation.get_window_extent(renderer).width
+        for annotation in annotations
+    )
+    reserved_width = label_width + 16
+    axes_width = ax.get_window_extent(renderer).width
+
+    if reserved_width < axes_width:
+        left = ax.get_xlim()[0]
+        right = left + (
+            (t[-1] - left) / (1 - reserved_width / axes_width)
+        )
+        ax.set_xlim(left, right)
+
+    fig.canvas.draw_idle()
     return fig

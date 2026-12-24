@@ -195,7 +195,7 @@ class dashed(object):
         if change['type'] == 'change' and change['name'] == 'value':
             value = change['new']
             drop = change['owner']
-            pardicts, _, error = widg2pardicts(self.global_box) # list or pardicts 
+            pardicts, _, error = widg2pardicts(self.global_box,edit=True) # list or pardicts 
             flags = ['~','!','#']
             if error:
                 self.log(error)
@@ -216,7 +216,7 @@ class dashed(object):
                 drop.value='+-'
                 # restart: add or remove from pardicts
                 if value=='add':
-                    pardicts.insert(kp+1,{'name':'','value':'','flag':'~','error':0.0002,'limits':[None,None]})
+                    pardicts.insert(kp+1,{'name':'','value':'0.0','flag':'~','error':0.0002,'limits':[None,None]})
                     self.NG_int.value += 1
                 else:
                     # remove
@@ -424,6 +424,10 @@ class dashed(object):
             return
 
         self._refresh_csv_selection()
+
+        if self.fit.dofit:
+            self._refresh_stacked_selection()
+
         guess = False
         self.do_plot(guess) # 
 
@@ -1476,17 +1480,17 @@ class dashed(object):
             self.fetch_box.children[1].value = string
 
     def _csv_directory(self):
-        """Return the suite's CSV folder, or the startup fit folder."""
         from pathlib import Path
 
         suite = getattr(self, 'suite', None)
         folder = getattr(suite, '__csvpath__', None)
 
-        return Path(folder) if folder else Path(self.startuppath) / 'fit'
-
+        return (
+            Path(folder) if folder
+            else Path(self.startuppath) / 'csv'
+        )
 
     def _refresh_csv_selection(self):
-        """Show the selector once CSV files are available."""
         folder = self._csv_directory()
         available = folder.is_dir() and any(
             path.is_file() for path in folder.glob('*.csv')
@@ -1495,16 +1499,22 @@ class dashed(object):
         self.csv_notice.layout.display = 'none' if available else ''
         self.csv_select_button.layout.display = '' if available else 'none'
 
-
+#---------------------------
     def _on_csv_selected(self, button):
-        """Read the selected CSV's header and populate the axis selectors."""
+        """Read a CSV header and display fresh parameter selectors."""
         from csv import reader, Error
         from html import escape
+        from re import sub
 
         if button is not None:  # Cancel button.
             return
 
         filename = self.csv_select_button.value
+
+        def column_name(name):
+            return sub(
+                r'^\s*#?\d+(?:\.\s*|\s+)', '', name
+            ).strip()
 
         try:
             with open(filename, newline='', encoding='utf-8-sig') as source:
@@ -1512,37 +1522,122 @@ class dashed(object):
 
             columns = [column.strip() for column in columns]
 
-            if not columns:
-                raise ValueError('The CSV file is empty')
+            if len(columns) < 5:
+                raise ValueError('The CSV header needs at least five columns.')
+
+            chi_index = next(
+                (
+                    k for k, name in enumerate(columns)
+                    if column_name(name) == 'chi2_r'
+                ),
+                None,
+            )
+            if chi_index is None:
+                raise ValueError('The CSV header has no chi2_r column.')
 
         except (OSError, UnicodeError, Error, ValueError) as exc:
             self.csv_file_label.value = escape(str(exc))
+            self.plots_content.children = (self.csv_file_label,)
             return
 
         self.csv_path = filename
-        from re import sub
-
-        def is_std(name):
-            # Remove the column number before checking the name.
-            name = sub(r'^\s*#?\d+(?:\.\s*|\s+)', '', name).strip()
-            return name.startswith('e_')
-
-        selectable = [name for name in columns if not is_std(name)]
-
         self.csv_columns = columns
-        self.csv_x.options = selectable
+
+        # X: run, temperature, field, orientation.
+        self.csv_x.options = [
+            columns[k] for k in (0, 1, 3, 4)
+        ]
+
+        # Y: parameters and chi2_r, excluding standard deviations.
+        y_options = [
+            name for name in columns[5:chi_index + 1]
+            if not column_name(name).startswith('e_')
+        ]
 
         for selectors in self.csv_y_selectors:
             for selector in selectors:
-                selector.options = selectable
+                selector.options = y_options
                 selector.value = ()
 
-        self._on_csv_axes_change()
-#---
-
         self.csv_file_label.value = f'<b>CSV:</b> {escape(filename)}'
-        self.csv_axes_box.layout.display = 'flex'
-        
+        self._on_csv_axes_change()
+
+        self.plots_content.children = (
+            self.csv_file_label,
+            self.csv_axes_box,
+            self.csv_plot_button,
+            self.csv_plot_output,
+        )
+
+    def _clear_plot_controls(self):
+        """Empty the shared area and discard previous CSV selections."""
+        self.plots_content.children = ()
+        self.csv_plot_output.clear_output()
+        self.stacked_plot_output.clear_output()
+        self.stacked_status.value = ''
+        self.csv_file_label.value = ''
+        self.csv_path = None
+
+        for selectors in self.csv_y_selectors:
+            for selector in selectors:
+                selector.value = ()
+
+        self.csv_plot_button.disabled = True
+        self.csv_plot_shape = None
+
+    def _on_csv_open(self, button):
+        """Replace the previous controls with the CSV file dialog."""
+        self._clear_plot_controls()
+        self.data_plot_mode.value = None
+        self.plots_content.children = (self.csv_modal,)
+
+    def _on_data_plot_mode(self, change):
+        """Replace the previous controls with stacked-fit controls."""
+        if change['new'] != 'stacked':
+            return
+
+        self._clear_plot_controls()
+        self.csv_modal.layout.display = 'none'
+        self.plots_content.children = (self.stacked_controls,)
+
+        # Allow the same action to be selected again.
+        self.data_plot_mode.value = None
+
+    def _refresh_stacked_selection(self):
+        """Populate the run selector after an actual successful fit."""
+        options = []
+
+        for krun, runs in enumerate(self.suite._the_runs_):
+            run = runs[0]
+            number = '+'.join(str(n) for n in self.suite.runs[krun])
+
+            label = (
+                f'Run {number}'
+                f' | T: {run.get_temp()}'
+                f' | B: {run.get_field()}'
+                f' | Orient: {run.get_orient()}'
+            )
+            options.append((label, krun))
+
+        self.stacked_runs.options = options
+        self.stacked_runs.value = tuple(range(len(options)))
+        self.stacked_range.value = f'0,{len(self.suite.time)},1'
+        self.data_plot_mode.disabled = not options
+        group_options = [
+            (
+                f"Group {k + 1}: "
+                f"{group['forward']} - {group['backward']}",
+                k,
+            )
+            for k, group in enumerate(self.suite.groups)
+        ]
+
+        self.stacked_groups.options = group_options
+        self.stacked_groups.value = tuple(range(len(group_options)))
+        self.stacked_groups.layout.display = (
+            '' if len(group_options) > 1 else 'none'
+        )
+#---------------------------
     def _csv_panel_shape(self):
         """Return the selected rectangular subplot shape."""
         occupied = {
@@ -1656,6 +1751,78 @@ class dashed(object):
         except Exception as exc:
             self.csv_layout_status.value = escape(f'Plot error: {exc}')
 
+    def _draw_stacked_plot(self, the_fit, runs, groups, tup, offset):
+        """Create/update the stacked figure and return it to the dispatcher."""
+        from mujpy.tools.plot import plot_stacked_fits
+        from html import escape
+
+        try:
+            self.stacked_figure = plot_stacked_fits(
+                the_fit,
+                runs,
+                groups,
+                tup,
+                offset=offset,
+                fig=getattr(self, 'stacked_figure', None),
+            )
+        except Exception as exc:
+            self.stacked_status.value = escape(f'Plot error: {exc}')
+            raise
+
+        self.stacked_status.value = 'Plot updated.'
+        return self.stacked_figure
+
+    def _on_stacked_plot(self, button):
+        """Read the selected runs, groups, range and displacement."""
+        from functools import partial
+        from html import escape
+        from matplotlib import get_backend
+        from matplotlib.pyplot import ioff
+        from IPython.display import display
+
+        try:
+            fields = self.stacked_range.value.split(',')
+
+            if len(fields) != 3:
+                raise ValueError(
+                    'Enter three integers: start,stop,pack.'
+                )
+
+            tup = tuple(int(field.strip()) for field in fields)
+            runs = tuple(self.stacked_runs.value)
+            groups = tuple(self.stacked_groups.value)
+
+            if not runs or not groups:
+                raise ValueError('Select at least one run and one group.')
+
+            draw = partial(
+                self._draw_stacked_plot,
+                self.fit,
+                runs,
+                groups,
+                tup,
+                self.stacked_offset.value,
+            )
+
+            dispatcher = getattr(self, '_qt_dispatcher', None)
+
+            if dispatcher is not None:
+                dispatcher.submit(draw)
+            else:
+                with ioff():
+                    fig = draw()
+
+                backend = get_backend().lower()
+                is_widget = 'ipympl' in backend or backend == 'widget'
+
+                self.stacked_plot_output.clear_output(wait=True)
+
+                with self.stacked_plot_output:
+                    display(fig.canvas if is_widget else fig)
+
+        except Exception as exc:
+            self.stacked_status.value = escape(f'Plot error: {exc}')
+
     def board(self):
         '''
         gui entry point, draws the gui editor in 3 stages: suite, model selection, editor
@@ -1672,7 +1839,8 @@ class dashed(object):
 
         from ipywidgets.widgets import Output, ToggleButtons, Button, Label, Layout, Text, IntText
         from ipywidgets.widgets import Dropdown, FloatText, HBox, VBox, HTML, Box, Image, Textarea
-        from ipywidgets.widgets import Tab, SelectMultiple
+        from ipywidgets.widgets import Tab, SelectMultiple, GridBox
+
         from mujpy.musuite import suite
         from mujpy._version import __version__ as version
         from mujpy.tools.tools import _available_components_, ipyw_path_file_dial, ValueButton
@@ -1985,13 +2153,15 @@ class dashed(object):
                                     ]),
                           Textarea(value='Here you may fetch PSI data files.\nAlready have them? Click on Fit tab and selected data/ path',disabled=True,layout=Layout(width='900px',height='160px'))])
 
+        # CSV parameter selectors.
+        self.csv_path = None
+        self.csv_columns = []
+
         self.csv_x = Dropdown(
             description='X:',
             options=[],
             layout=Layout(width='300px'),
         )
-#-------------------
-        from ipywidgets import GridBox, SelectMultiple, HTML, VBox
 
         self.csv_y_selectors = []
         panel_boxes = []
@@ -2005,12 +2175,8 @@ class dashed(object):
                     rows=5,
                     layout=Layout(width='100%'),
                 )
-                selector.observe(
-                    self._on_csv_axes_change,
-                    names='value',
-                )
-
                 selectors.append(selector)
+
                 panel_boxes.append(VBox([
                     HTML(value=f'<b>Panel {row + 1}, {column + 1}</b>'),
                     selector,
@@ -2028,40 +2194,48 @@ class dashed(object):
         )
 
         self.csv_layout_status = HTML()
-        self.csv_x.observe(self._on_csv_axes_change, names='value')
+        self.csv_file_label = HTML()
 
-        self.csv_axes_box = VBox([
-            self.csv_x,
-            self.csv_y_grid,
-            self.csv_layout_status,
-        ])
-        self.csv_axes_box.layout.display = 'none'
-#-------------------
-        #self.csv_y = SelectMultiple(
-        #    description='Y:',
-        #    options=[],
-        #    rows=10,
-        #    layout=Layout(width='400px'),
-        #)
-        self.csv_plot_button = Button(description='Plot')
-        self.csv_plot_output = Output(
-            layout=Layout(width='100%')
+        self.csv_axes_box = VBox(
+            [
+                self.csv_x,
+                self.csv_y_grid,
+                self.csv_layout_status,
+            ],
+            layout=Layout(width='100%'),
+        )
+
+        self.csv_plot_button = Button(
+            description='Plot',
+            disabled=True,
         )
         self.csv_plot_button.on_click(self._on_csv_plot)
 
-#--------------
+        self.csv_plot_output = Output(
+            layout=Layout(width='100%'),
+        )
+
+        # Register observers after all CSV controls exist.
+        self.csv_x.observe(self._on_csv_axes_change, names='value')
+
+        for selectors in self.csv_y_selectors:
+            for selector in selectors:
+                selector.observe(
+                    self._on_csv_axes_change,
+                    names='value',
+                )
+
         self.csv_notice = HTML(
             value=(
                 'Selection will be available after successful '
                 'sequential or global fits have been performed.'
             )
         )
-        self.csv_file_label = HTML()
 
-        # Use the same ValueButton class as your other file selectors.
         self.csv_select_button = ValueButton(
             description='Select CSV',
-            tooltip='Select a CSV file from the fit folder',
+            tooltip='Select a CSV file from the csv folder',
+            layout=Layout(width='180px'),
         )
 
         self.csv_modal, self.csv_select_button = ipyw_path_file_dial(
@@ -2072,24 +2246,91 @@ class dashed(object):
             title='<b>Select CSV:</b>',
         )
 
-        # self.csv_axes_box = HBox([self.csv_x, self.csv_y])
-        self.csv_axes_box.layout.display = 'none'
+        # Fit-data controls: enabled after an actual fit.
+        self.data_plot_mode = Dropdown(
+            options=[
+                ('Data plots…', None),
+                ('Vertically stacked fit plots', 'stacked'),
+            ],
+            value=None,
+            disabled=True,
+            layout=Layout(width='300px'),
+        )
+        self.data_plot_mode.observe(
+            self._on_data_plot_mode,
+            names='value',
+        )
 
-        # Enable this later when we implement its plotting callback.
-        self.csv_plot_button.disabled = True
+        self.stacked_runs = SelectMultiple(
+            description='Runs:',
+            options=[],
+            rows=8,
+            layout=Layout(width='100%'),
+            style={'description_width': '60px'},
+        )
 
-        self.csv_plot_box = VBox([
-            self.csv_notice,
-            self.csv_select_button,
-            self.csv_file_label,
-            self.csv_axes_box,
-            self.csv_plot_button,
-            self.csv_plot_output,
-            self.csv_modal,
-        ])
+        self.stacked_groups = SelectMultiple(
+            description='Groups:',
+            options=[],
+            rows=4,
+            layout=Layout(width='100%', display='none'),
+            style={'description_width': '60px'},
+        )
 
+        self.stacked_offset = FloatText(
+            description='Y offset:',
+            value=0.1,
+            layout=Layout(width='220px'),
+        )
+
+        self.stacked_range = Text(
+            description='Plot range:',
+            placeholder='start,stop,pack',
+            layout=Layout(width='300px'),
+        )
+
+        self.stacked_plot_button = Button(description='Plot')
+        self.stacked_plot_button.on_click(self._on_stacked_plot)
+
+        self.stacked_status = HTML()
+        self.stacked_plot_output = Output(
+            layout=Layout(width='100%'),
+        )
+
+        self.stacked_controls = VBox(
+            [
+                self.stacked_runs,
+                self.stacked_groups,
+                HBox([
+                    self.stacked_offset,
+                    self.stacked_range,
+                ]),
+                self.stacked_plot_button,
+                self.stacked_status,
+                self.stacked_plot_output,
+            ],
+            layout=Layout(width='100%'),
+        )
+
+# Shared lower area: its children change with the selected action.
+        self.plots_content = VBox(
+            [self.csv_notice],
+            layout=Layout(width='100%'),
+        )
+
+        self.plots_box = VBox(
+            [
+                HBox([
+                    self.csv_select_button,
+                    self.data_plot_mode,
+                ]),
+                self.plots_content,
+            ],
+            layout=Layout(width='900px'),
+        )
+
+        self.csv_select_button.on_click(self._on_csv_open)
         self._refresh_csv_selection()
-#--------------
 
         logo_file = resources.files('mujpy.logo').joinpath("logo.png")
         logo_image = logo_file.read_bytes()
@@ -2118,13 +2359,14 @@ class dashed(object):
             layout=Layout(width='786px',height='360px')           #,height='250px' # Height constraint triggers the scrollbar
             )],layout=Layout(width='900px'))
         dialog = VBox([LG_modal,DL_modal,self.LF_modal,HBox([])],layout=Layout(width='786px',height='100%'))
+
         self.tab = Tab(
             [
                 dash,
                 self.fetch_box,
                 self.logtab_box,
                 dialog,
-                self.csv_plot_box,
+                self.plots_box,
                 about,
             ],
             layout=Layout(width='940px'),
