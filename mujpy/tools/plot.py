@@ -203,8 +203,7 @@ def set_single_fit(out,fig,model,early_late,data,group,run_title,chi_dof,data_la
     from mujpy.tools.plot import errorb, plot_fit, decorate_data, decorate_data_late
     from mujpy.tools.plot import plot_res, decorate_res, decorate_res_late, plot_txt, plot_chi2
         
-    family = 'Ubuntu' if 'Ubuntu' in font_names() else 'Arial'
-    font = {'family':family,'size':10}
+    font = {'size':10}
     P.rc('font', **font)
     prop_cycle = P.rcParams['axes.prop_cycle']
     color = prop_cycle.by_key()['color']
@@ -315,7 +314,6 @@ def set_sequence_fit(out,fig,model,early_late,data,group,run_title,chi_dof,data_
 
     from numpy import hstack, vstack   
     from matplotlib.font_manager import get_font_names as font_names
-    family = 'Ubuntu' if 'Ubuntu' in font_names() else 'Arial'
     from mujpy.tools.plot import errorb, plot_fit, decorate_data, decorate_data_late
     from mujpy.tools.plot import plot_res, decorate_res, decorate_res_late, plot_txt, plot_chi2
     from mujpy.tools.plot import display_anim
@@ -494,7 +492,7 @@ def set_sequence_fit(out,fig,model,early_late,data,group,run_title,chi_dof,data_
 
 
 ## set_sequence_fit begins here
-    font = {'family':family,'size':10}
+    font = {'size':10}
     P.rc('font', **font)
     prop_cycle = P.rcParams['axes.prop_cycle']
     color = prop_cycle.by_key()['color']
@@ -650,7 +648,7 @@ def set_figure_fft(out,fig,model_name,ylabel,f,ap,apf,ep,group,run_title):
     import matplotlib.patches as patches
     import matplotlib.animation as animation
     from matplotlib.font_manager import get_font_names as font_names
-    family = 'Ubuntu' if 'Ubuntu' in font_names() else 'Arial'
+    #family = 'Ubuntu' if 'Ubuntu' in font_names() else 'Arial'
     ###################
     # PYPLOT ANIMATIONS
     ###################
