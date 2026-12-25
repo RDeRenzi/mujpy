@@ -1564,14 +1564,16 @@ def write_csv(header,row,the_run,file_csv,filespec,scan=[None]):
     nrun = int(re.split(" |,|, ",row)[0])
     now = datetime.now()
     dt_string = now.strftime("%d/%m/%Y %H:%M:%S") 
-    if scan[0] in [None, 'R']:  # order by nrun, first item in csv
+    scan_kind = scan[0] if scan else None
+
+    if scan_kind in (None, 'R'):
         csv_index = 0
-    elif scan[0]=='T': # order by T, 4th or 2nd item in csv
-        csv_index = 3 if filespec == 'bin' or filespec == 'mdu' else 1
-    elif scan[0]=='B':           # order by B, 6th or 4th item in csv
-        csv_index = 5 if filespec == 'bin' or filespec == 'mdu' else 3
-    else:              # scan order by O, 7th or 5th
-        csv_index = 6 if filespec == 'bin' or filespec == 'mdu' else 4 
+    elif scan_kind == 'T':
+        csv_index = 1
+    elif scan_kind == 'B':
+        csv_index = 3
+    else:  # Orientation.
+        csv_index = 4
     # missing 'O' for orient
     rowvalue = float(re.split(" |,|, ",row)[csv_index]) # also nrun is transformed into float 
 
