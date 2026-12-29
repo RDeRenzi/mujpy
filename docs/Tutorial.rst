@@ -2,7 +2,8 @@
 
 Tutorial
 ========
-You installed `mujpy`. Find out below how to 
+You installed `mujpy`. Find out below how to
+
 * run the simplest fit from the graphic interface
 * explore the potential in the automatic demos
 

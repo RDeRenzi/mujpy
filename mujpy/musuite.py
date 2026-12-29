@@ -310,7 +310,7 @@ class suite(object):
 
     def load_runs(self,runs):
         """
-        load musr2py. muroot2py or muisis2py instances stored as a list of lists [[runs to add], ...]::
+        load musr2py. muroot2py or muisis2py instances stored as a list of lists [[runs to add], ...]
 
         input::
 

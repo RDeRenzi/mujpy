@@ -128,13 +128,24 @@ The input to `musuite`_ can be inserted in the gui first stage, after startup.
 
 .. image:: _static/Mudashed-0.png
 
-* Instead of grp_calib dicts, ``Group0`` text box already proposes the first group shorthand (for Up-Down gps): ``3-4``, the next box is float alpha ``1.0``. Change as you prefer. The ``Groups ...`` box accepts another, with its alpha in the next box. If you need more, separate shorthands and alphas by a `;` character.
-* Alternatively, press ``LG`` and select the standard .grp file you need.
+* Press ``LG`` and select the standard .grp file you need. You can also insert directly
+
+   * ``Group0`` text box already proposes the first group shorthand [1]_ for GPS Up-Down: ``3-4``, 
+   * the next box is float alpha, ``1.0``. 
+   * ``Groups ...`` text box accepts a secong group, and the next box is its alpha. 
+   * If you need more groups, separate their shorthands [1]_ in ``Groups ...`` by a ``;`` character and do the same for alpha floats in the next box.
+
 * The ``OF`` int box contains the offset (see `musuite`_)
-* If you have aleady your data, press ``DL`` to load the data prototype, which provides a file name template. You can also press the Fetch data tab and download directly into the ``data`` dir, as you would from `musruser <https://musruser.psi.ch/cgi-bin/SearchDB.cgi>`_. 
+* If you have aleady your data, press ``DL`` to load the data prototype, which provides a file name template.
+  
+   * You can also press the Fetch data tab and download directly into the ``data`` dir, as you would from `musruser <https://musruser.psi.ch/cgi-bin/SearchDB.cgi>`_. 
+   * You can quickly preview your prototype data by ticking ``Also plot selected data``.
+
 * Finally insert your run list, see again `musuite`_  or `runlist`_ for its shorthand description. Enter or ``RL`` are required to actually load. ``RL`` to reload, e.g. to implement a group change.
 
   * Now look at the other text widgets above: title, comment, start and stop times, max bins available, ns/bin, and counts (total and per group) have appeared. Some are dropdowns for multiple runs and groups.
+
+.. [1] group shorthand consists of a string containg a forward and a backward group, separated by a '-' character, e.g. ``3-4``, ``2,5-1.4`` or ``1:48-49:94``. In ``Groups ...`` the ``;`` character may separate successive groups shorthands.
 
 .. image:: _static/Mudashed-1.png
 
@@ -164,13 +175,13 @@ The full gui appeared in its sequential fit editor version. You have two compone
      * For a ZF asymmetry with fast damped precessions and slow longitudinal decay you can select a two-contiguous-range display, e.g. ``0,500,4,20000,40``.
 
   * Forget the rotating frame ``RF`` and the ``FFT`` parameters for now. Press ``Fit`` instead.
-  *  With no mistakes [1]_ you got a bet fit, the tab switched to Log and you get also a plot, either popup window (if you wrote ``%matplotlib qt`` in the first notebook cell) or on the right of the log, with ``%matplotlib ipympl``. Log and plot should be self evident. 
+  *  With no mistakes [2]_ you got a bet fit, the tab switched to Log and you get also a plot, either popup window (if you wrote ``%matplotlib qt`` in the first notebook cell) or on the right of the log, with ``%matplotlib ipympl``. Log and plot should be self evident. 
 
-Before we leave this first fit, assume you had two components here with slightly different local fields. You could try an ``almgmg`` fit. On pressing Enter again a new editor would rebuild with three components. [2]_ Fill in the third component guesses. Most certainly the second ``mg`` must share the phase with the first. Do that by setting the second phase flag to ``=`` and fill its function with ``p[3]``, so it will use the same value as the first phase, index-3 parameter. [3]_ Parameter values can be fixed (Flag "!").
+Before we leave this first fit, assume you had two components here with slightly different local fields. You could try an ``almgmg`` fit. On pressing Enter again a new editor would rebuild with three components. [3]_ Fill in the third component guesses. Most certainly the second ``mg`` must share the phase with the first. Do that by setting the second phase flag to ``=`` and fill its function with ``p[3]``, so it will use the same value as the first phase, index-3 parameter. [4]_ Parameter values can be fixed (Flag "!").
 
-.. [1] Many (if not all) mistakes are trapped. You get an error message in the Dialog tab. When you press OK it disappears and sends you back to the Fit tab.
-.. [2] This works only if you remove one or add one component. If you alter by more than one at a time ``mujpy`` offers to rebuild an empty model or to cancel the change.
-.. [3] Always share with a previous parameter (never select ``=`` on parameter 3 to write ``p[7]`` in its Function: forward-sharing does not work).
+.. [2] Many (if not all) mistakes are trapped. You get an error message in the Dialog tab. When you press OK it disappears and sends you back to the Fit tab.
+.. [3] This works only if you remove one or add one component. If you alter by more than one at a time ``mujpy`` offers to rebuild an empty model or to cancel the change.
+.. [4] Always share with a previous parameter (never select ``=`` on parameter 3 to write ``p[7]`` in its Function: forward-sharing does not work).
 
 A20, multigroup fit
 *******************
@@ -197,7 +208,7 @@ It's as easy as multigroup and you can have them both. Go back to the Fit tab, a
 * Bottom left: the :math:`\chi^2` histogram of deviations (residues). Nice, but not a better indicator than visual inspection  of the residues.
 
 B20 fit
-******
+*******
 Trivial: just insert a second group in the ``Groups ...`` box and fire the same model, fit sequence is run, with all its groups, iterating runs along the suite in the loading order. The order in the parameter values csv file can be selected by scan, selected by the ``csv order`` dropdown on the left of the ``model parameter`` box label
 
 .. image:: _static/csv-order.png
@@ -227,7 +238,7 @@ Start with A21: global fit of two groups. Minuit parameters are **all** global p
 * modify limits if needed (e.g. 0,1 for a muon fraction)
 * tick par>0 box in order to run a first ``minuit migrad`` with this parameter limits [0,None] and a second with limits [None,None]. For instance this grants positive values for Gaussian rates σ.
 
-Next, use these global parameters in the model parameter functions: all global parameters must be referenced and each model parameter must have a function. [4]_
+Next, use these global parameters in the model parameter functions: all global parameters must be referenced and each model parameter must have a function. [5]_
 
 * eg. for al :math:`\alpha` write p[0];p[1] under column Function (notice that parameter indices start from 0)
 
@@ -239,7 +250,7 @@ Check the figure below for global parameters and model functions. This is an A21
 
 .. image:: _static/global_box-1.png
 
-.. [4] Three constants are also available in functions: :math:`\pi`, the muon gyromagnetic ratio, :math:`\gamma\mu`, the electron gyromagnetic ratio, :math:`\gamma e`
+.. [5] Three constants are also available in functions: :math:`\pi`, the muon gyromagnetic ratio, :math:`\gamma\mu`, the electron gyromagnetic ratio, :math:`\gamma e`
 
 C1,C2 fits
 **********
@@ -255,10 +266,10 @@ This tells mudashed that the corresponding parameter, say index 5,  must be repl
 * some global parameters are group-twins: :math:`\alpha34,\alpha21`, maximum asymmetries :math:`A34,A21`
 * all global parameters have a starting value. A comma-separated list of starting values is allowed for ``#`` parameters, one value per run (the order being that of the run list) 
 * all nine parameters in the global list appear in the model parameter functions, as ``p[0],...,p[8]``  and all model parameters are assigned.
-* as before, the semicolon ``;`` in the function separates assignments to successive groups (either a single assignment or as many as the groups are allowed)
-* Let's count the actual Minuit parameters siz (9-3) are true global parameters, the remaining three are replicated for 5 runs, for a total of 21 free parameters.
+* as before, the semicolon ``;`` in the function separates assignments to successive groups (either a single assignment or as many as the groups)
+* Let's count the actual Minuit parameters in this example: the six true global parameters (0-4 and 6), plus all the run replica of the remaining three (5, 7, 8). with five runs, a total of 21 free parameters.
 
-Double check! Press Fit when ready. Syntax undergoes some chacke and may give rise to a Dialog error message. Correct and try again.
+Press Fit when ready. Syntax undergoes some chacke and may give rise to a Dialog error message. Correct and try again.
 
 Parameter plots
 ***************
@@ -363,7 +374,7 @@ The protocol producing the corrected experimental asymmetry is detailed below (t
 * corrected counts ``yc = y -b`` and their std ``eyc = sqrt(y + b)`` are calculated
 * rebinned corrected counts, the sum over consecutive bins, are returned
 
-The `mucomponents`_ methods extracts the ratio ``alpha=``:math:`\alpha` for each group, either from the fit parameters (calib fits) or from the group definition. They provide each (run,group) asymmetry ``A`` from rebinned corrected counts, and its std ``eA`` as
+The :ref:`mumodel` methods extract the ratio ``alpha=``:math:`\alpha` for each group, either from the fit parameters (calib fits) or from the group definition. They provide each (run,group) asymmetry ``A`` from rebinned corrected counts, and its std ``eA`` as
 
 * ``A = (ycf - alpha*ycb)/(ycf + alpha * ycb)``
 * ``eA = 2*alpha * sqrt( (eycb*ycf)**2 + (eycf*ycb)**2 ) / (ycf + alpha*ycb)**2`` 
@@ -384,7 +395,7 @@ ensuring that the denominator is never zero.
 
 Component list
 --------------
-``mujpy`` fit components. See a full list also in the gui Help tab. Adding new ones in python is straightforward (see `add components`_) 
+``mujpy`` fit components. See a full list also in the gui About tab. Adding new ones in python is straightforward (see `How to add new components`_) 
 
 Two-character syllables are easy to memorize. E.g. ``al`` for  :math:`\alpha` correction, ``ml`` for **m**\ uon precession with **L**\ orentzian relaxation, etc. Here is the list again:
 
@@ -497,16 +508,16 @@ Two-character syllables are easy to memorize. E.g. ``al`` for  :math:`\alpha` co
 How to add new components
 -------------------------
 
-Remember: each component [5]_ is added to the model, maybe with other components. 
+Remember: each component [6]_ is added to the model, maybe with other components. 
 
 First check one of them in :doc:`Source`, e.g. look for ``mumodel.ml``, display the code (press the green link [source] and spot the method at the top of the green box that opens. The python code is very simple. 
 
-Edit ``your-venv/lib/python-3.12/site-packages/mujpy/mucomponents/mucomponents.py`` [6]_ (substitute ``your-venv`` and the your version in ``python-3.12``). Add your new method with a novel two-letter name. Emulate the docstring and its ``func_code`` definition (ignore private ``_`` methods ending with ``ml``). Save in place. Restart the Python3 kernel in your running notebook. 
+Edit ``your-venv/lib/python-3.12/site-packages/mujpy/mucomponents/mucomponents.py`` [7]_ (substitute ``your-venv`` and the your version in ``python-3.12``). Add your new method with a novel two-letter name. Emulate the docstring and its ``func_code`` definition (ignore private ``_`` methods ending with ``ml``). Save in place. Restart the Python3 kernel in your running notebook. 
 
 Push a new branch to github if you are happy and email the author with details.
 
-.. [5] but for the single parameter :math:`\alpha` of ``al``, which regenerates the asymmetry
-.. [6] at your own risk, you can always ``pip install --upgrade mujpy`` again if you get in a mess
+.. [6] but for the single parameter :math:`\alpha` of ``al``, which regenerates the asymmetry
+.. [7] at your own risk, you can always ``pip install --upgrade mujpy`` again if you get in a mess
 .. _FFT-checkbox:
 
 FFT checkbox

@@ -39,6 +39,8 @@ mufit
     :members:
     :private-members:
 
+.. _mumodel:
+
 -------
 mumodel
 -------

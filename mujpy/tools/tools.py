@@ -2218,25 +2218,6 @@ def append_global_log(file_log, record, nrun):
     )
 
 def rshp(y):
-    '''
-    reshape numpy array from suite to plot shape
-
-    input::
-        
-        y       a multidimensional np.array
-
-    output::
-
-        y_out   a squuezed version
-                    remove empty dimensions 
-
-        suite array are 3d 2d or 1d
-        plot must be 1d, for static plot
-                 2d, for anim
-    
-    Used in mufitplot, mucomponents
-    '''
-def rshp(y):
     """Convert suite arrays to plot shape, combining runs and groups.
 
     output::
@@ -3581,7 +3562,7 @@ def ipyw_radio_dial(radio, callback, title):
 
     return overlay  
 
-def ipyw_path_file_dial(target_button, callback, path=None, filter_pattern=None, title="<b>1-click select:</b>"):
+def ipyw_path_file_dial(target_button, callback, path=None, filter_pattern=None, title="<b>1-click select:</b>", preview_callback=None):
     """
     Builds an ipywidget native File Browser in an overlay.
     
@@ -3642,10 +3623,22 @@ def ipyw_path_file_dial(target_button, callback, path=None, filter_pattern=None,
     )
     create_btn = Button(description='Create directory')
     folder_controls = HBox([folder_name, create_btn])   
+    from ipywidgets import Checkbox
+
+    preview_check = Checkbox(
+        value=False,
+        description='Also plot selected data without fitting',
+        indent=False,
+        layout=Layout(
+            width='100%',
+            display='' if preview_callback is not None else 'none',
+        ),
+    )
     modal_content = VBox(
             [
                 title_html,
                 file_list_widget,
+                preview_check,
                 folder_controls,
                 HBox([warn_html, hspacer, close_btn]),
             ],
@@ -3741,11 +3734,15 @@ def ipyw_path_file_dial(target_button, callback, path=None, filter_pattern=None,
             index=3
             
         elif selected_raw.startswith('📄'):
-            # SELEZIONE IMMEDIATA: Un solo clic sul file scrive e chiude il modale (Ottimo a 2 azioni)
-            target_button.value = os.path.join(state['current_dir'], clean_name)
+            filename = os.path.join(state['current_dir'], clean_name)
+            preview = preview_check.value
+
+            target_button.value = filename
             callback(None)
-            index = 0
             modal_overlay.layout.display = 'none'
+
+            if preview and preview_callback is not None:
+                preview_callback(filename)
 
     # Sfrutta l'observe sul valore nativo, incredibilmente robusto ed esente da latenze JavaScript
     file_list_widget.observe(handle_selection_change, names='value')
@@ -3757,6 +3754,7 @@ def ipyw_path_file_dial(target_button, callback, path=None, filter_pattern=None,
             state['initial_dir'] = initial_dir
             state['current_dir'] = initial_dir
 
+        preview_check.value = False
         populate_list()
         modal_overlay.layout.display = 'flex'
 

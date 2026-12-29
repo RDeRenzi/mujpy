@@ -87,7 +87,7 @@ class mumodel(object):
         _add_calib_     _add_ wrapper, updates self._alpha and recalculates _asymmetry_ when needed
 
     Instatiated in mufit, where ``dofit_`` pre-loads values to initialize Mufit, select component methods and 
-    lambda extraction of their parameters from Minuit *argv by the following ``tools`` methods::
+    lambda extraction of their parameters from Minuit ``*argv`` by the following ``tools`` methods::
 
         tools.int2min                   val err fix lim names pospar as lists, for A1, A20, B1, B20
         tools.int2min_global            same                                   for A21, B21, C1, C2
@@ -375,6 +375,7 @@ class mumodel(object):
             ``*argv``   passed as a variable number of parameter values 
                         val1,val2,val3,val4,val5,val6, ... at this iteration 
                         argv is a list of values [val1,val2,val3,val4,val5,val6, ...]
+
         output::
 
             f           squeezed model function, sum of self._methods_[k]

@@ -1392,11 +1392,11 @@ class dashed(object):
                 fitdir = join(dirname(datapath),'fit')
                 csvdir = join(dirname(datapath),'csv')
                 cachedir = join(dirname(datapath),'cache')
-                if not os.path.isdir(fitdir):
+                if not isdir(fitdir):
                     mkdir(fitdir)
-                if not os.path.isdir(csvdir):
+                if not isdir(csvdir):
                     mkdir(csvdir)
-                if not os.path.isdir(cachedir):
+                if not isdir(cachedir):
                     mkdir(cachedir)
                 self.suite.__fitdir__ = fitdir
                 self.suite.__csvdir__ = csvdir
@@ -1823,6 +1823,147 @@ class dashed(object):
         except Exception as exc:
             self.stacked_status.value = escape(f'Plot error: {exc}')
 
+    def _preview_selected_data(self, filename):
+        """Load and display one dataset independently of the main fit."""
+        import json
+        from pathlib import Path
+        from re import search
+        from tempfile import TemporaryDirectory
+        from matplotlib.pyplot import ioff
+        from mujpy.musuite import suite
+        from mujpy.mufit import mufit
+        from mujpy.mufitplot import mufitplot
+
+        # Preview settings, independent of the dashboard's suite/model.
+        groups = self._groups_from_widgets()
+        offset = self.suite_box.children[1].children[8].value
+
+        # For filenames such as deltat_tdc_gps_0822.bin.
+        result = search(r'(\d+)$', Path(filename).stem)
+        if result is None:
+            raise ValueError(
+                f'Cannot extract the run number from {filename!r}'
+            )
+        run_number = str(int(result.group(1)))
+
+        preview_suite = suite(
+            filename,
+            run_number,
+            groups,
+            offset,
+            None,
+            console = self.log,
+        )
+
+        stop = min(20000, len(preview_suite.time))
+        pack = min(40, stop)
+        plot_range = f'0,{stop},{pack}'
+
+        dashboard = {
+            'version': '1',
+            'fit_range': plot_range,
+            'offset': offset,
+            'model_guess': [
+                {
+                    'name': 'bg',
+                    'label': '0',
+                    'pardicts': [
+                        {
+                            'name': name,
+                            'value': 0.0,
+                            'flag': '~',
+                            'function': '',
+                            'error': '0.001',
+                            'limits': [None, None],
+                        }
+                        for name in ('A', 'σ')
+                    ],
+                },
+            ],
+        }
+
+        dispatcher = getattr(self, '_qt_dispatcher', None)
+
+        def draw():
+            with TemporaryDirectory() as folder:
+                dashboard_file = Path(folder) / 'preview.json'
+
+                with dashboard_file.open('w', encoding='utf-8') as stream:
+                    json.dump(dashboard, stream, indent=4)
+
+                preview_fit = mufit(
+                    preview_suite,
+                    str(dashboard_file),
+                    no_fit=True,
+                )
+
+                if preview_fit.abort_msg:
+                    raise ValueError(
+                        '\n'.join(preview_fit.abort_msg)
+                    )
+
+                preview_plot = mufitplot(
+                    plot_range,
+                    preview_fit,
+                    plot_out=(
+                        None if dispatcher is not None
+                        else self.figure_box
+                    ),
+                )
+
+                # Retain the plotting object so any animation stays alive.
+                self._preview_plot = preview_plot
+
+                return preview_plot.fig
+
+        if dispatcher is not None:
+            dispatcher.submit(draw)
+        else:
+            self.tab.selected_index = 2
+            self.figure_box.clear_output(wait=True)
+
+            with ioff():
+                draw()
+
+    def _groups_from_widgets(self):
+        """Read the current detector groups and alphas."""
+        widgets = self.suite_box.children[1].children
+
+        group_texts = [widgets[1].value.strip()]
+        alpha_texts = [widgets[2].value.strip()]
+
+        extra_groups = widgets[4].value.strip()
+        extra_alphas = widgets[5].value.strip()
+
+        if extra_groups:
+            group_texts.extend(extra_groups.split(';'))
+            alpha_texts.extend(extra_alphas.split(';'))
+        elif extra_alphas:
+            raise ValueError('Additional alphas have no matching groups.')
+
+        if len(group_texts) != len(alpha_texts):
+            raise ValueError('Each detector group needs one alpha.')
+
+        groups = []
+
+        for group_text, alpha_text in zip(group_texts, alpha_texts):
+            parts = group_text.split('-')
+
+            if len(parts) != 2 or not all(part.strip() for part in parts):
+                raise ValueError(
+                    f'Expected forward-backward, got {group_text!r}.'
+                )
+
+            forward, backward = (part.strip() for part in parts)
+
+            groups.append({
+                'forward': forward,
+                'backward': backward,
+                'alpha': float(alpha_text.strip()),
+            })
+
+        return groups
+
     def board(self):
         '''
         gui entry point, draws the gui editor in 3 stages: suite, model selection, editor
@@ -1990,6 +2131,7 @@ class dashed(object):
             path=lambda: self.path_value,
             filter_pattern=['*.bin', '*.root', '*.mdu', '*.nxs'],
             title='<b>1-click select:</b>',
+            preview_callback=self._preview_selected_data,
         )
         DL_modal.layout.observe(self.on_modal_display_change, names = 'display') # this observes when the dialog display = 'none' again       
 

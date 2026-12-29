@@ -15,3 +15,13 @@
     padding-bottom: 0.3em;
     border-bottom: 1px solid #ccc;
 }
+code.literal,
+code.literal .pre {
+    color: inherit !important;
+}
+/* Use the surrounding text colour for inline literals. */
+code.literal,
+code.literal .pre {
+    color: inherit !important;
+}:w
+
