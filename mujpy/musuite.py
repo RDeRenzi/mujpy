@@ -447,42 +447,25 @@ class suite(object):
 
         from numpy import array, argmax, arange, zeros, zeros_like, mean, ones, sqrt, linspace, any 
         from iminuit import Minuit, cost
-        import matplotlib.pyplot as P
         from mujpy.mucomponents.muprompt import muprompt
         from mujpy.mucomponents.muedge import muedge
         from mujpy.tools.tools import TauMu_mus, scan_hifi_t0_step, step
-        from mujpy.tools.plot import set_fig 
 
-        if self.mplot and not check:  # setup figure window if a plot of the prompt peak or edge fits is required
+        plot_records = []
 
-            font = {'size'   : 8}
-            P.rc('font', **font)
-            dpi = 100. # conventional screen dpi
-            num = 0 # unique window number
-            if self.datafile[-3:] == 'bin': 
-                nrow, ncol = 2,3
-                kwargs = {'figsize':(7.5,5),'dpi':dpi}
-                title = 'Prompts t0 fit'
-            elif self.datafile[-3:] =='mdu': # PSI HIFI        
-                nrow, ncol = 3,3
-                ###################
-                #  set figure, axes (8  real counters, python number 1 2 3 4 5 6 7 8
-                ###################
-                # fig_counters,ax = P.subplots(3,3,figsize=(9.5,9.5),dpi=dpi)
-                kwargs = {'figsize':(9.5,9.5),'dpi':dpi}
-                title = 'HIFI start histo guess'
-            elif self.datafile[-3:]=='nxs': # ISIS
-                
-                ncol = int(sqrt(self.numhis))
-                nrow = -(-self.numhis//ncol) # a huge matrix
-                ###################
-                #  set figure, axes 
-                ###################
-                kwargs = {'figsize':(15,15),'layout':'tight','dpi':dpi}
-                title = 'Edge t0 fit'
-            fig_counters,ax = set_fig(num,nrow,ncol,title, **kwargs) # creates or recovers the figure
-            #fig_counters.canvas.set_window_title(title)
-        
+        def remember_plot(counter, histo, window, nt0,
+                          xf=None, yf=None, extra=''):
+            plot_records.append({
+                'histo': histo,
+                'window': window,
+                'xf': xf,
+                'yf': yf,
+                'text': (
+                    f'Det {counter + 1}\nt0={nt0} bin'
+                    + extra
+                ),
+            })
+
         if self._the_instrument_  == 'LEM':
             # t0 calibration encoded in file, override only by setting self.nt0 by hand
             # self.nt0 and self.dt0 are independent of self.LEM_back_subt
@@ -495,6 +478,17 @@ class suite(object):
                 self.nt0 = nt0
                 self.dt0 = zeros_like(self.nt0) # fraction of bin, ignored with tdc resolution of 195 pds  
                 self.lastbin = self.nt0.min() # unused for lem
+            if not check:
+                for counter in range(self.numhis):
+                    histo = array(the_run.get_histo_vector(counter, 1))
+                    peak_bin = int(nt0[counter])
+
+                    remember_plot(
+                        counter,
+                        histo,
+                        (peak_bin - 50, peak_bin + 50),
+                        peak_bin,
+                    )
             
         elif self._the_instrument_ in ['GPS','GPD','DOLLY','FLAME','LTF','VSM']: # self.datafile[-3:] == 'bin': # PSI gps, flame, ltf, dolly, gpd
            
@@ -549,32 +543,23 @@ class suite(object):
                 A,X0,Dx,Ak1,Ak2 = m.values
                 x0[counter] = X0 # store float peak bin position (fractional)  
 
-                if self.mplot and not check:    # do plot
-                    n1 = npeaks[counter]-50
-                    n2 = npeaks[counter]+50
-                    x3 = arange(n1,n2,1./10.)
-                #ax[divmod(counter,3)].cla() cleared in set_fig
-                    ax[divmod(counter,3)].plot(x[n1:n2],y[n1:n2],'.')
-                    yth = mm.f(x3,A,X0,Dx,Ak1,Ak2)
-                    ax[divmod(counter,3)].plot(x3,yth)
-                    x_text = npeaks[counter]+10
-                    nt0 = x0.round().astype(int)[counter]
-                    dt0 = x0[counter] - nt0
-                    ax[divmod(counter,3)].text(
-                                    n1+2,
-                                    0.9*max(yth),
-                                    f'Det {counter+1}',
-                                    color='0.3')
-                    ax[divmod(counter,3)].text(
-                                    x_text,
-                                    0.9*max(yth),
-                                    f't0={nt0}',
-                                    color = 'r')
-                    ax[divmod(counter,3)].text(
-                                    x_text,
-                                    0.82*max(yth),
-                                    rf'$\delta$t0={dt0:.2f}ns')
+                if not check:
+                    n1 = max(0, int(npeaks[counter]) - 50)
+                    n2 = min(len(histo), int(npeaks[counter]) + 50)
+                    x3 = arange(n1, n2, 0.1)
 
+                    peak_bin = int(round(X0))
+                    fractional_bin = X0 - peak_bin
+
+                    remember_plot(
+                        counter,
+                        histo,
+                        (n1, n2),
+                        peak_bin,
+                        xf=x3,
+                        yf=mm.f(x3, A, X0, Dx, Ak1, Ak2),
+                        extra=f'\nδt0={fractional_bin:.2f} bin',
+                    )
             ##############################################################################
             # Simple cases:                                                              #
             # 1) Assume the prompt is entirely in bin nt0.                               #
@@ -643,27 +628,39 @@ class suite(object):
                     else:
                         self.console('****   step fit not converged for detector {}'.format(counter))
             x0 = array(npeaks).astype(int)
-            self.lastbin = x0.min() - self.prepostpk[0].value # final bin for background average 
+            self.lastbin = x0.min() - self.prepostpk[0] # final bin for background average 
 
             ############################
             # just show where this is and save parameters
             ############################
-            if self.mplot and not check:     # do plot
-                n2 = x0.max() + second_plateau # counter independent bin interval
-                n1 = x0.min() + first_plateau
+            if not check:
                 for counter in range(ncounters):
-                    ax[divmod(counter,3)].cla()
-                    # ax[divmod(counter,3)].axis('off')
-                    histo = the_runs.get_histo_vector(counter,1)
-                    x = arange(n1,n2+1,dtype=int) # n2-n1+1 bins from n1 to n2 included for plotting
-                    y = histo[n1:n2+1]
-                    x3 = arange(n1,n2)
-                    ax[divmod(counter,3)].plot(x,y,'.')
-                    ax[divmod(counter3)].plot(x,
-                                step(x,a[counter],npeaks[counter],dn[counter],b[counter]),'r-')
-                    x_text,y_text = npeaks[counter]+10,0.8*histo.max()
-                    ax[divmod(counter,3)].text(x_text,
-                                  y_text,'Det #{}\nt0={}bin'.format(counter+1,x0[counter]))
+                    histo = array(the_run.get_histo_vector(counter, 1))
+
+                    n1 = max(0, int(x0.min()) + first_plateau)
+                    n2 = min(
+                        len(histo),
+                        int(x0.max()) + second_plateau + 1,
+                    )
+
+                    xf = yf = None
+
+                    # Counter 0 was not fitted in the preceding loop.
+                    if counter != 0:
+                        xf = arange(n1, n2)
+                        yf = step(
+                            xf,
+                            a[counter],
+                            npeaks[counter],
+                            dn[counter],
+                            b[counter],
+                        )
+
+                    remember_plot(
+                        counter, histo, (n1, n2), x0[counter],
+                        xf=xf, yf=yf,
+                    )
+
             nt0 = x0
             if hasattr(self,'nt0'): 
                 if any(self.nt0 < nt0 - 1) or any(self.nt0 > nt0 + 1): # to allow for small difference in rounding
@@ -706,15 +703,16 @@ class suite(object):
             
                 nt0[counter] =  round(t0/(musbin)) # bin of peak, 
                 dt0[counter] =  t0 - nt0[counter]*musbin # fraction of bin, in ns
-                if self.mplot and not check:    # do plot
-                    ymax = max(histo[n1:n2])
-                    _ax = fig_counters.axes[counter]
-                    _ax.plot(t,histo[n1:n2],'.')
-                    _ax.plot(t,mm.f(t,t0,N,D))
-                    x_text = t[int(0.55*n2)]
-                    _ax.text(x_text,0.2*ymax,f'{nt0[counter]}',color='r')
-                    _ax.text(x_text,0.1*ymax,f'{dt0[counter]:.2f}ns',color='b')
-                    _ax.text(t[1]/2,0.9*ymax,f'{counter+1}',color='0.4')
+                if not check:
+                    remember_plot(
+                        counter,
+                        histo,
+                        (n1, n2),
+                        int(nt0[counter]),
+                        xf=arange(n1, n2),
+                        yf=mm.f(t, t0, N, D),
+                        extra=f'\nδt0={dt0[counter] * 1000:.2f} ns',
+                    )
             if hasattr(self,'nt0'): 
                 if any(self.nt0 != nt0): 
                     return False
@@ -725,10 +723,26 @@ class suite(object):
             
         
         if not check:
-            self.timebase(the_run)
-            if self.mplot:    # show results                  
-                P.draw()
+            from mujpy.tools.tools import get_title
+            from mujpy.tools.plot import plot_detectors
 
+            self.timebase(the_run)
+
+            self._detector_plot_data = plot_records
+            self._detector_plot_run = the_run
+            self._detector_plot_title = (
+                f'Run {the_run.get_runNumber_int()}: '
+                f'{get_title(the_run)}'
+            )
+
+            if self.mplot and plot_records:
+                self._detector_figure = plot_detectors(
+                    plot_records,
+                    title=self._detector_plot_title,
+                    fig=getattr(self, '_detector_figure', None),
+                )
+
+        return True
         return True
 
 ##########################

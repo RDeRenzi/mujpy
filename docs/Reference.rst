@@ -271,6 +271,13 @@ This tells mudashed that the corresponding parameter, say index 5,  must be repl
 
 Press Fit when ready. Syntax undergoes some chacke and may give rise to a Dialog error message. Correct and try again.
 
+FFT checkbox
+------------
+
+Each tick includes the corresponding component in :math:`A_{\mathrm{th}}`, determining Residues :math:`\delta A = A-A_{\mathrm{th}}` from the Asymmetry :math:`A.` After a successful fit of the present suite the  Fast Fourier Transform of :math:`\delta A` is available from the Plots tab. E.g. assume best fit model ``blmgmg`` with the first two components checked and the last unchecked, the FFT of Residues corresponds to the spectrum of last component.
+
+Plots tab
+---------
 Parameter plots
 ***************
 Plots produce CSV files in the csv folder, with selected run information, best-fit values and their stds. You can read them directly with excel and most plotting libraries. Simple plots can be obtained in the Plots tab. First select the csv file. Filenames include the model acronym, version tag and fit_type (A1, ..., C2). A prepended U indicates that global parameters are listed. If it is absent model parameters are listed. When you choose a file six select dropdowns appear. 
@@ -279,11 +286,37 @@ Plots produce CSV files in the csv folder, with selected run information, best-f
 
 You can 
 
-* select a parameter by mouse-click
-* select multiple parameters by  Ctrl-click previously unselected parameters 
-* unselect by Ctrl-click on a selected parameter
-* select exclusively one of the following compact panel geometries 1,1x2,2x1,3x1,2x2,3x2
-* press Plot
+* Select a parameter by mouse-click.
+* Select multiple parameters by  Ctrl-click previously unselected parameters. 
+* Unselect by Ctrl-click on a selected parameter.
+* Select exclusively one of the following compact panel geometries 1,1x2,2x1,3x1,2x2,3x2.
+* Press Plot.
+
+Detectors plot
+**************
+
+* Select runs, multiple selection by Ctrl-click.
+* Insert the bin range.
+* Press Plot, data will be overlayed in different colors.
+
+Vertically stacked fit plots
+****************************
+
+* Select runs, multiple selection by Ctrl-click.
+* Select groups, multiple selection overlays with the same vertical offset
+* Insert vertical offset and bin plot range (start, stop, pack) from offset OF
+* Press Plot
+
+Residues FFT
+~~~~~~~~~~~~
+
+* If the fit residues show an unfitted signal, proceed. 
+* If you want to see the FFT of a fit component, untick its FFT checkbox in the Fit model editor.  
+* Insert Frequency range (MHz) and check the alias filter parameter LB (μs-1) 
+* Select runs, multiple selection allowed.
+* Select groups, multiple selection allowed.
+* Selct Real Amplitude, Imaginary Amplitude, Power
+* Press FFT
 
 Details
 -------
@@ -520,23 +553,4 @@ Push a new branch to github if you are happy and email the author with details.
 .. [7] at your own risk, you can always ``pip install --upgrade mujpy`` again if you get in a mess
 .. _FFT-checkbox:
 
-FFT checkbox
-------------
-
-[Sorry, FFT will become operative before v3.1.4]
-
-Selects subtracted components for the FFT. E.g. assume best fit model ``blmgmg`` with the first two components checked and the last unchecked. The FFT of Residues will show the Fast Fourier Transform of the data *minus* the model function for the first two components.  
-
-
-Counter inspection
-------------------
-
-[Sorry, presently missing in v3.1.2]
-
-
-* The *Counter* button produces the plot.
-* The next label reminds how many are the available counters.
-* The *counters* Text area allows the selection of the displayed detectors. The syntax is the same as for group. It is advisable not to display more than 16 detetcors at a time
-* *bin*, text area to select *start*, *stop*, the same range for all chosen detectors.
-* *run* dropdown selects one run at a time among the loaded suite.
 

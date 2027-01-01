@@ -14,6 +14,7 @@ Welcome to mujpy's documentation!
    Installation
    Tutorial
    Reference
+   CheatSheet
    NutsNdBoltsMuSR
    Source
 

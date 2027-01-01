@@ -1521,3 +1521,241 @@ def plot_stacked_fits(the_fit, run_indices, group_indices,
 
     fig.canvas.draw_idle()
     return fig
+
+def plot_detectors(records, bin_range=None,
+                   title='Detector histograms', fig=None, ncols=3,
+                   series=None):
+    """Plot detector histograms, optionally overlaying several datasets."""
+
+    from math import ceil
+    from numpy import arange, asarray
+    from matplotlib.pyplot import figure, fignum_exists
+
+    if not records:
+        raise ValueError('No detector plot data are available.')
+
+    if ncols < 1:
+        raise ValueError('ncols must be positive.')
+
+    if bin_range is not None:
+        start, stop = bin_range
+        if not (0 <= start < stop):
+            raise ValueError(
+                'Bin range must satisfy 0 <= start < stop.'
+            )
+
+    # Default: the single dataset collected by promptfit.
+    if series is None:
+        series = [{
+            'label': '',
+            'histograms': [record['histo'] for record in records],
+            'show_fit': True,
+        }]
+
+    if not series:
+        raise ValueError('Select at least one run.')
+
+    if any(len(item['histograms']) != len(records) for item in series):
+        raise ValueError('Datasets have different detector counts.')
+
+    # Prepare and validate everything before clearing the figure.
+    prepared = []
+
+    for counter, record in enumerate(records):
+        traces = []
+
+        for item in series:
+            histo = asarray(item['histograms'][counter])
+
+            start, stop = (
+                record['window'] if bin_range is None else bin_range
+            )
+            start = max(0, int(start))
+            stop = min(len(histo), int(stop))
+
+            if start >= stop:
+                raise ValueError(
+                    'The selected range does not overlap a histogram.'
+                )
+
+            traces.append((item, histo, start, stop))
+
+        prepared.append((record, traces))
+
+    ncols = min(ncols, len(records))
+    nrows = ceil(len(records) / ncols)
+
+    if fig is not None:
+        number = getattr(fig, 'number', None)
+
+        if (
+            number is None
+            or not fignum_exists(number)
+            or figure(number) is not fig
+        ):
+            fig = None
+
+    if fig is None:
+        fig = figure(
+            figsize=(3 * ncols, 2.5 * nrows),
+            layout='tight',
+        )
+    else:
+        fig.clear()
+
+    axes = fig.subplots(nrows, ncols, squeeze=False)
+
+    for ax, (record, traces) in zip(axes.flat, prepared):
+        for item, histo, start, stop in traces:
+            line, = ax.plot(
+                arange(start, stop),
+                histo[start:stop],
+                '.',
+                markersize=3,
+                label=item['label'] or None,
+            )
+
+            if item.get('show_fit', False) and record.get('xf') is not None:
+                xf = asarray(record['xf'])
+                yf = asarray(record['yf'])
+                inside = (xf >= start) & (xf < stop)
+
+                ax.plot(
+                    xf[inside],
+                    yf[inside],
+                    color=line.get_color(),
+                )
+
+        ax.text(
+            0.04, 0.95,
+            record['text'],
+            transform=ax.transAxes,
+            ha='left',
+            va='top',
+            fontsize=9,
+        )
+        ax.set_xlabel('Bin', fontsize=9)
+        ax.tick_params(labelsize=8)
+        ax.margins(x=0.02)
+
+    for ax in list(axes.flat)[len(records):]:
+        ax.set_visible(False)
+
+    from matplotlib.offsetbox import (
+        AnchoredOffsetbox, HPacker, TextArea,
+    )
+
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+
+    if labels:
+        heading = [
+            TextArea(title, textprops={'fontsize': 12}),
+        ]
+
+        for handle, label in zip(handles, labels):
+            heading.append(
+                HPacker(
+                    children=[
+                        TextArea(
+                            '●',
+                            textprops={
+                                'color': handle.get_color(),
+                                'fontsize': 12,
+                            },
+                        ),
+                        TextArea(
+                            label,
+                            textprops={'fontsize': 12},
+                        ),
+                    ],
+                    align='center',
+                    pad=0,
+                    sep=3,
+                )
+            )
+
+        header = AnchoredOffsetbox(
+            loc='upper center',
+            child=HPacker(
+                children=heading,
+                align='center',
+                pad=0,
+                sep=10,
+            ),
+            frameon=False,
+            pad=0,
+            borderpad=0,
+            bbox_to_anchor=(0.5, 0.99),
+            bbox_transform=fig.transFigure,
+        )
+        header.set_in_layout(False)
+
+        # Reserve the usual suptitle space for the coloured header.
+        fig.suptitle(' ', fontsize=12)
+        fig.add_artist(header)
+
+    else:
+        # Single-dataset promptfit usage retains its ordinary title.
+        fig.suptitle(title, fontsize=12)
+
+    fig.canvas.draw_idle()
+
+    return fig
+
+def plot_residues_fft(view, labels, title, frequency_range, fig=None):
+    """Draw a prepared FFT view without FFT or phase calculations."""
+
+    from matplotlib.pyplot import figure, fignum_exists
+
+    if fig is not None:
+        number = getattr(fig, 'number', None)
+
+        if (
+            number is None
+            or not fignum_exists(number)
+            or figure(number) is not fig
+        ):
+            fig = None
+
+    if fig is None:
+        fig = figure(figsize=(9, 5), layout='tight')
+    else:
+        fig.clear()
+
+    ax = fig.subplots()
+
+    for label, data, model in zip(
+        labels, view['data'], view['model']
+    ):
+        line, = ax.plot(
+            view['frequency'],
+            data,
+            label=label,
+        )
+        ax.plot(
+            view['frequency'],
+            model,
+            '--',
+            color=line.get_color(),
+        )
+
+    ylabel = {
+        'real': 'Real amplitude [arb. units]',
+        'imag': 'Imaginary amplitude [arb. units]',
+        'power': 'Power [arb. units]',
+    }[view['spectrum']]
+
+    ax.set_xlabel('Frequency [MHz]', fontsize=13)
+    ax.set_ylabel(ylabel, fontsize=13)
+    ax.set_xlim(*frequency_range)
+    ax.tick_params(labelsize=11)
+    ax.legend(fontsize=9)
+
+    ax.set_title(
+        'Solid: partial residues; dashed: remaining model',
+        fontsize=10,
+    )
+    fig.suptitle(title, fontsize=12)
+    fig.canvas.draw_idle()
+
+    return fig

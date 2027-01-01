@@ -6,6 +6,7 @@ You installed `mujpy`. Find out below how to
 
 * run the simplest fit from the graphic interface
 * explore the potential in the automatic demos
+* If you already know mujpy and just want to refresh strategies, go to :ref:`CheatSheet`
 
 
 Basic GUI editor usage
@@ -15,7 +16,7 @@ Get a GUI
 * If you have access to lmu resources though hop.psi.ch, see below `A gui from PSI`_ 
 * Linux:
 
-  * activate the venv.  Choose the root of your data analysis, say ``mujpy/sample1``. Create subfolder ``data`` and download your data files in it. [1]_  
+  * activate the :ref:`virtual environment <venv>`. Choose the root of your data analysis, say ``mujpy/sample1``. Create subfolder ``data`` and download your data files in it. [1]_  
   * ``cd`` back to ``sample1`` and launch ``jupyter lab``. A tab opens in your default browser. 
 
 * Windows: 

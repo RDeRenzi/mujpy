@@ -418,9 +418,9 @@ class mumodel(object):
 
         return self._add_(x, *argv) 
 
-    def _add_plot_(self,x,lastfits,fft=False):
+    def _add_plot_(self,x,lastfits):
         """
-        produces mufitplot.chi slice f model function, for all fits (A1-C2 and calib)
+        produces mufitplot.chi slice f model function, for all fits (A1-C2 and calib) 
 
         input::
 
@@ -428,21 +428,17 @@ class mumodel(object):
             lastfits    mufit.lastfits, a list of mufit.lastfit.values lists
                 pars            (takes also care of guess)
 
-
         use::
 
+            tools.rshp          returns a 1d or 2d array for plots
             _add_(x,*argv)      returns the function used in the fit
                                             already fine for A1, A21, C1, C2, nothing to do 
                                             A20, B1, B20 is 1d array (nbin,)
                                             B21 is 2d array
-            _add_plot_          vstacks it according to the full suite
-                                            A20  becomes 2d (_ngroups_,nbin)
-                                            B1, B21      2d (_nruns_,nbin) 
-                                            B20          3d (_nruns_,_ngroups_,nbin)
 
         output::
             
-            f                   model, same shape as _y_, _e_ for_chisquare
+            f                   model, same shape as _y_, _e_ for plot, fft
         """
 
         # from numpy import array # , set_printoptions
@@ -451,66 +447,22 @@ class mumodel(object):
 
         return rshp(stack([rshp(self._add_(x,*p)) for p in lastfits])) 
 
-        # works for A21, B21, C1, C2 (global) and for A1,A20,B1,B20 (non global)
-        # for calib and non calib
-        # A1, A21, C1, C2 the comprehension  loop is over just one p
-        # B21, A20, B1, B20 loop over nrun, ngroup, nrun, nrun*ngroup fits
-        # calib passes true lastfits, 
-        # non calib pass alphas recreating the list of lists structure in muplotfit.chi
+    def _fft_init(self, include_components):
+        """Install editor FFT flags for the actual model components."""
+        flags = list(include_components)
 
-    def _add_fft_(self,x,y,*argv,calib = False):
-        """
-        deprecated
-        Produces f for the fft of residues in mufitplot
+        if len(flags) != self._ntruecomponents_:
+            raise ValueError(
+                f'Expected {self._ntruecomponents_} FFT flags, '
+                f'got {len(flags)}.'
+            )
 
-        input::
-
-            x time array, 1d
-            *argv Minuit parameters
-          
-            y - f
-          
-        Components can be selectively added to f, i.e. subtracted in the residues:
-
-        ..code::
-   
-            f += method(x,*pars) if self._include_components[j] else 0. 
-            
-        For the time being only single run single group (f is 1d)
-        """
-
-        f = zeros_like(y)  # initialize a 1D array
-        for k,p in enumerate(argv):
-            ntruecomp = 1 if calib else 0
-            for j in range(ntruecomp,self._ntruecomponents_): # all components in model excluding al
-                component = self._components_[j][0]
-                keys = self._components_[j][1] 
-                pars = [key(p) for key in keys] # NEW! spedup, evaluates p[1], p[2] etc.
-                # print('y:{},x:{},f:[]'.format(self._y_.shape,x.shape,f.shape))
-                # print('pars = {}'.format(pars))
-                # print('f.shape = {}, zeros.shape = {}'.format(f.shape,zeros_like(x).shape))
-                f[k,:] += component(x,*pars) if self._include_components[j] else 0. # new 2.0
-                                     # must contain x, for plot x != self._x_
-        return f
-
-    def _fft_init(self,include_components):
-        """
-        Generates partial residues for FFT
-
-        input::
-
-            include_components      True 
-                                    to subtract in residues  asymm - f
-        """
-
-        self._include_components = include_components 
+        self._include_components = flags[self._n0component:]
 
     def _include_all_(self):
-        """
-        mudash reset to normal fit mode (initially of after fft)
-        """
-
-        self._include_components = [True]*self._ntruecomponents_
+        """Restore all actual model components."""
+        ncomponents = self._ntruecomponents_ - self._n0component
+        self._include_components = [True] * ncomponents
 
     def al(self,x,α):
         """

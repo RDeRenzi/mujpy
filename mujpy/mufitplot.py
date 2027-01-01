@@ -1,102 +1,79 @@
 class mufitplot(object):
     """
-    A mujpy plot class for fit guess/results and fft the residues
+    Plot asymmetry data with fitted or guessed model functions.
 
     input::
 
-        plot_range: 2 to 5 values
+        plot_range:
             start, stop
-            start, stop, pack for rebinned data
+            start, stop, pack
             start, stopearly, packearly, stop, packlate
-                the early range and the late range have distinct packs
-        the_fit: the mufit instance, invoked before calling mufitplot
+                early and late ranges may have different packing
 
-    ``**kwargs`` = default::
+        the_fit:
+            mufit instance containing the data, model and parameters
 
-        guess = False, results are plotted, True, starting guess plot
-        rotating_frame_frequencyMHZ = 0 -> no transform, float -> transform
-        fft_range = 1 or 3 values,
-            None, default, no fft
-            start, stop, sigma (LB, in MHz aliasing exponential filter)  
-            real = True, rephased fft amplitude, False power
-            fig_fit = None, a handle to recycle the fig
-            fig_fft = None, same
-            plot_out = None, an Output widget for ipympl plots
+    optional arguments::
+
+        guess = False
+            plot fit results; True selects the starting guess
+
+        rotating_frame_frequencyMHz = 0.0
+            zero disables the rotating-frame transformation
+
+        fig_fit = None
+            existing figure to clear and reuse
+
+        plot_out = None
+            Output widget for ipympl plots
 
     produces::
 
-        the single asymmetry fit A1 
-            a static plot
-        multiple asymmetries, fit A20, A21, B1, B20, B21, C1, C2
-            animations, 1s/frame, stop/anim toggle
+        A1:
+            a static single-asymmetry plot
 
-    fig handle is now handled automatically 
+        A20, A21, B1, B20, B21, C1, C2:
+            multiple-asymmetry animations
     """
 
-    def __init__(self,plot_range,the_fit,
-                 guess=False,
-                 rotating_frame_frequencyMHz = 0.0,
-                 fft_range = None,
-                 real=True,
-                 fig_fit=None,
-                 fig_fft=None,
-                 plot_out=None):
-        """
-        __init__  for the class
-        """
+    def __init__(
+            self, plot_range, the_fit,
+            guess=False,
+            rotating_frame_frequencyMHz=0.0,
+            fig_fit=None,
+            plot_out=None):
+        """Initialize the plotting state and draw the requested range."""
 
-#        from mujpy.mucomponents.mucomponents import mumodel
-        
-# reassigned, for backward compatibility  
         from mujpy._version import __version__
-        from mujpy.tools.tools import derange
+
         self.__version__ = __version__
         self.plot_out = plot_out
         self.dashed = the_fit.dashed
         self.warn_msg = False
+
         self.fit_types = the_fit.fit_types
         self.calib = the_fit.calib()
         self.global_fit = the_fit.global_fit()
+
         self.model = the_fit.the_model
         self.suite = the_fit.suite
         self.log = the_fit.log
-        #self.log(r'\n\n\nTry this out from mufitplot, is this working?')
         self.lastfit = the_fit.lastfit
         self.lastfits = the_fit.lastfits
-        self.global_fit = the_fit.global_fit()
+
         self.fig = fig_fit
-        self.fig_fft = fig_fft
+        self.guess = guess
+        self.rotating_frame_frequencyMHz = rotating_frame_frequencyMHz
 
-        if not self.suite.loadfirst: 
+        if not self.suite.loadfirst:
             self.log('Sorry, no access to data... quitting mufitplot')
-            ok = False
-        else:
-            ok = True 
-            self.dashboard = the_fit.dashboard 
-            # print(self.dashboard)
-        if ok: 
-            self.rotating_frame_frequencyMHz = rotating_frame_frequencyMHz
-            self.guess = guess
+            return
 
-            # review this after refurbish of fft
-            #if "globpardicts_guess" in self.dashboard.keys():
-            #    self.jsonmodel = "globpardicts_guess"
-            #self.jsonmodel = "model_guess" 
-            #if not self.guess:
-            #    if "globpardicts_results" in self.dashboard.keys():   
-            #        self.jsonmodel = "globpardicts_results"
-            #    elif "model_results" in self.dashboard:
-            #        self.jsonmodel = "model_result"  
-           
-            if plot_range is not None:
-               self.plot_run(plot_range)
+        self.dashboard = the_fit.dashboard
 
-            if fft_range is not None:
-                if lastfit in the_fit.__dir__(): # fft always plots fit as well
-                    self.plot_fft(fft_range,real)
-                else:
-                    self.log('No fft of residues without a fit.')    
-         
+        if plot_range is not None:
+            self.plot_run(plot_range)         
+
     def plot_run(self,plot_range):
         """
         recovers data and statistics from mufit.mumodel and plots fit result/guess
@@ -539,352 +516,4 @@ class mufitplot(object):
         model = self.dashboard["model_guess"]
         return ''.join([component["name"] for k,component in enumerate(model) if self.model._include_components[k]]) 
 
-
-#"""
-################################
-# FFT methods, to be refurbished
-################################
-#"""
-
-    def choosefftplot(self,fft_range,real):    
-        """
-        either amplitude or power fft of residues (refurbish!)
-
-        distinguishes::
-
-            single - multi run
-            single - multi group
-            sequential-global  
-        """
-
-        from mujpy.tools.tools import function_multi_in_components
-        from mujpy.tools.tools import get_nruns, int2min, int2min_multigroup
-        from numpy import array
-
-        # single - multi run sequential  A1 B1 both produce list of pars 
-        # single - multi group sequential A1 A20 both produce list of pars 
-        # multi run sequential multi group global B2 produces list of pars
-        # multi group global A21 produces par
-        # multi run global C1 produces par
-        # multi run multi group global C2 produces pari
-
-        # must simplify, pars are already in self.pars, asymm, asyme are obtained with 
-        #if self.suite.single():
-        #    if self.suite.multi_groups(): # A2
-        #        self.log('Multigroup fft animation: toggle pause/resume by clicking on the plot')
-        #        if sum(function_multi_in_components(self.dashboard)): # A21 single chi2
-        #            #userpars = "userpardicts_guess" if self.guess else "userpardicts_results"
-        #            #pardicts = self.dashboard[userpars]
-        #            pars,_,_,_,_,_ = int2min_multigroup(self.dashboard,self.suite.runs,guess=self.guess)
-        #            # ok = self.single_fft_plot_multi_global(fft_range,pars,real)
-        #        else: # A20 as many chi2 as groups now results are saved in self.lastfits
-        #            if self.jsonmodel=="model_result":
-        #                pars = [array(lastfit.values) for lastfit in self.lastfits]
-        #            else:
-        #                par,_,_,_,_,_ = int2min(self.dashboard,self.suite.runs)                    
-        #                pars = [array(par) for k in range(len(self.suite.groups))]
-        #        asymm, asyme = self.suite.asymmetry_multigroup()
-        #    else:  # A1 simple single plot
-        #        pars,_,_,_,_,_ = int2min(self.dashboard,self.suite.runs)
-        #        # ok = self.single_fft_plot(fft_range,pars,real)
-        #        asymm, asyme = self.suite.asymmetry_single(self.suite._the_runs_[0],0)
-        #else: 
-        #    if 'userpardicts_guess' in self.dashboard:
-        #        if not self.suite.multi_groups(): # C1, userpardicts no multigroup
-        #            self.log('Multirun fft animation: toggle pause/resume by clicking on the plot')
-        #            pass# not yet
-        #        else: 
-        #            self.log('Multi group and run fft animation: toggle pause/resume by clicking on the plot')
-        #            if self.global_fit: # C2
-        #                pass# not yet
-        #            else: # B21 userpardicts, function_multi_in_components no tilde_incomponents
-        #                pars = [] 
-        #                # not yet
-#       #                 for run in get_nruns(self.suite):
-#       #                     par = 
-#       #                     pars.append(par)
-        #    else:
-        #        pars = [] 
-        #        if self.suite.multi_groups(): 
-        #            for run in get_nruns(self.suite): # B1 no multigroup
-        #                for group in self.suite.groups: # or B20 no userpardicts multigroup
-        #                    par,_,_,_,_,_ = int2min(self.dashboard,self.suite.runs)
-        #                    pars.append(par)
-        #                    asymm, asyme = self.suite.asymmetry_multirun_multigroup()
-        #        else:
-        #            for run in get_nruns(self.suite): # B1 no multigroup
-        #                par,_,_,_,_,_ = int2min(self.dashboard,self.suite.runs)
-        #                pars.append(par)
-        #            asymm, asyme = self.suite.asymmetry_multirun(0)
-        #        # ok = self.sequential_fft_plot(fft_rangepars,real)
-
-        a, ea = self.suite.asymmetry_slice(-1,-1) # unbinned slices,
-        # pars is a list of np.array of parameters, one array per fit
-        self.plot_fft(fft_range,pars,a,ea,real)
- 
-    def plot_fft(self,fft_range,real):
-        """
-        recovers data and statistics from mufit.mumodel and plots selected residues fft 
-
-        All fit-types, and calib (uses suite.grouping alphas!)
-        
-        input::
-
-            fft_range (start MHz, stop MHz, LB)
-
-        calls::
-
-            chi via model._rebin_plot_(tup,lastfits)
-                reloads rebinned data slice into 
-                    model._x_, model._y_, model._e_
-                    using mucomponents methods
-                produces ndof, f, chi for the chosen slice
-                relies on model and model._include_components 
-        
-        Draws either static or anim figures according to 
-        (suite.single() and not suite.multi_groups())
-        by tools.plot set_single_fit or set_sequence_fit
-
-        self is often implied, e.g. suite is self.suite, etc. 
-        """
-
-        from mujpy.tools.tools import derange, rebin, rshp
-        from mujpy.tools.tools import get_run_title,  mixer
-        from mujpy.tools.plot import set_single_fit, set_sequence_fit
-        from numpy import ones, exp, broadcast_to, linspace, sqrt, mean, fft
-        from numpy import hstack, linspace, zeros, mgrid 
-
-        run_title = get_run_title(self.suite) # always a list, even for single
-        string = ': global ' if self.global_fit else ''
-        #if self.guess:
-        run_title = [title + string for title in run_title]
-        #else:
-        #    run_title = [title + ": "+string+"fit results" for title in run_title]
-
-        t = self.suite.time
-
-        fittup,_ = derange(self.dashboard["fit_range"],self.suite.histoLength-1)# range as tuple
-        # already checked by previous plot fit
-        fit_start,fit_stop,fit_pack = fittup[0:3] # only one range, trailing in longer fittup ignored
-
-       
-        ##############################
-        # the fit range              #
-        # t_fit,y_fit,ey_fit,f_fit,f #
-        ##############################
-        _, f_included, _ = self.chi(fittup) # partial fit f & rebins self.model._x_, ._y_, ._e_
-        # fit components already selected in self.model._include_components
-        t_fit, y_fit, ey_fit, f_included = (rshp(self.model._x_),
-                                            rshp(self.model._y_),
-                                            rshp(self.model._e_),
-                                            rshp(f_included)
-                                            )# 
-        self.model._include_all_() # reset  to full model
-        # _, f, _ = self.chi(fittup) # full best fit, what for? unused?
-        # f = rshp(f) # unused?
-        dt, max_freq  = self.model._x_[1] - self.model._x_[0], 1/(2*dt)
-        ffttup, errmsg = derange(fft_range, max_freq) # three floeats, already checked in mudashed
-        fstart, fstop, fsigma = ffttup[0], ffttup[1], ffttup[2]
-        t = t_fit-t_fit[0] # starts from 0, for the filter
-        filter_apo = exp(-(t*fsigma)**3) # hypergaussian filter mask
-        filter_apo /= filter_apo.sum()*dt # approx normalization
-
-        fft_amplitude = fft.fft((y_fit - f_included)*filter_apo) # fft of aodized residues
-
-    def oldplot_fft():
-
-        """
-        plots fft of residues just for self.suite._the_runs[0], to start with
-
-        input::
-
-            fft_range, start, stop, sigma (LB) MHz
-            pars list, (single, calib) or list of lists (sequence)
-            asymm, asyme  1d (single, calib) or 2d (sequence)
-
-        uses data as dictated by self.dashboard["fit_range"]
-        
-        calls::
-
-            self.chi_fft (only for model function) 
-            set_single_fft or set_sequence_fft, from tools.plot
-            first version single only
-                produces actual figures
-                using tools.plot functions
-        """
-
-        from mujpy.tools.tools import derange, rebin, autops, ps
-        from mujpy.tools.tools import get_run_title
-        from mujpy.tools.plot import set_figure_fft
-        from copy import deepcopy
-        from numpy import ones, exp, linspace, sqrt, mean, fft
-        from numpy import hstack, linspace, zeros, mgrid
-
-
-        run_title = get_run_title(self.suite)    # always a list, even for single 
-        string = 'global ' if self.global_fit else ''  
-        if len(self.suite.groups)>1:
-            strgrps = [groups['forward']+'-'+groups['backward'] for groups in self.suite.groups]
-        else:
-            strgrps = self.suite.groups['forward']+'-'+self.suite.groups['backward']
-        if self.guess:
-            if len(run_title)==len(self.suite.groups):
-                run_title = [runtitle + " ("+string+"guess) group" + strgrp for runtitle,strgrp in zip(run_title,strgrps)]
-            else:
-                run_title = [runtitle + " ("+string+"guess)" for runtitle in run_title]
-        else:
-            if len(run_title)==len(self.suite.groups):
-                run_title = [runtitle + " ("+string+"fit) group" + strgrp for runtitle,strgrp in zip(run_title,strgrps)]
-            else:
-                run_title = [runtitle + " ("+string+"fit)" for runtitle in run_title]
-        #############################
-        # rebinning of data as in fit 
-        # this works for single 
-        # and for sequential
-        #############################
-        fittup,errmsg = derange(self.dashboard["fit_range"],self.suite.histoLength-1) # range as tuple
-        if errmsg: # this can happen only from script, mudashed checks in mufit
-            self.log(errmsg,' **** wrong "fit_range" in json')
-        fit_pack = 1
-        if len(fittup)==3: # plot start stop pack
-            fit_start, fit_stop, fit_pack = fittup[0], fittup[1], fittup[2]
-        elif len(fittup)==2: # plot start stop
-            fit_start, fit_stop = fittup[0], fittup[1]
-
-        t_fit,y_fit,ey_fit = rebin(self.suite.time,asymm,[fit_start,fit_stop],fit_pack,e=asyme)
-
-        f_fit_res, f_fit = self.chi_fft(t_fit,y_fit,*pars) # returns both partial and full model
-        
-        # collects all shorthands as text in the fft plot, passed, not used
-        fgroup = [self.suite.groups[k]['forward'] for k in range(len(self.suite.groups))]
-        bgroup = [self.suite.groups[k]['backward'] for k in range(len(self.suite.groups))]
-        alpha = [self.suite.groups[k]['alpha'] for k in range(len(self.suite.groups))]
-        group = [fgroup, bgroup, alpha]
-        
-        dt = t_fit[1]-t_fit[0]  # time bin
-        fmax = 0.5/dt  # max frequancy available
-        l = (fit_stop-fit_start)//fit_pack # floor division, dimension of data
-        df = 1/(dt*l)
-        n = 2*l # not a power of 2, but surely even
-        nf = hstack((linspace(0,l,l+1,dtype=int), linspace(-l+1,-1,l-2,dtype=int)))
-        dfa = 1/n/dt         # digital frequency resolution
-        f = nf*dfa  # all frequencies, l+1 >=0 followed by l-1 <0
-
-        fstart, fstop, fsigma = float(fft_range[0]), float(fft_range[1]), float(fft_range[2])
-        start, stop = int(round(fstart/dfa)), int(round(fstop/dfa)) # slice bins
-        f = deepcopy(f[start:stop]) # selected slice
-
-# asymmetry has 1,2,3 dimensions to distinguish run from group
-# here they are on same par: the data are reshaped into a 2 d array
-        if len(asymm.shape)==1:
-            y = zeros(n) # for data zero padded to n
-            yf = zeros(n) # fit function for rephasing, zero padded to n
-            ey = zeros(n)
-            y[0:l] = y_fit[fit_start:fit_stop] - f_fit_res # zero padded partial residues
-            yf[0:l] = f_fit # full model
-            ey[0:l] = ey_fit[fit_start:fit_stop] #  slice of time stds
-            t = dt*linspace(0,n-1,n)
-        elif len(asymm.shape)==2:
-            y = zeros((y_fit.shape[0],n)) # for data zero padded to n
-            yf = zeros((y_fit.shape[0],n)) # fit function for rephasing, zero padded to n
-            ey = zeros((ey_fit.shape[0],n))
-            y[:,0:l] = y_fit[:,fit_start:fit_stop]- f_fit_res # zero padded partial residues
-            yf[:,0:l] = f_fit
-            ey[:,0:l] = ey_fit[:,fit_start:fit_stop] #  slice of time stds
-            _,t = dt*mgrid[0:asymm.shape[0],0:n]
-        else: # 3 is reshaped to 2d
-            nruns,ngroups = asymm.shape[0], asymm.shape[1]
-            y = zeros((nruns*ngroups,n)) # for data zero padded to n
-            yf = zeros((nruns*ngroups,n)) # fit function for rephasing, zero padded to n
-            ey = zeros((nruns*ngroups,n))
-            y[:,:,0:l] = y_fit[:,:,fit_start:fit_stop]- f_fit_res # zero padded partial residues
-            yf[:,:,0:l] = f_fit # zero padded full fit function
-            ey[:,:,0:l] = ey_fit[:,:,fit_start:fit_stop] #  slice of time stds
-            y = y.reshape(nruns*ngroups,n)  # reshaped to 2d
-            yf = yf.reshape(nruns*ngroups,n)  # reshaped to 2d
-            ey = ey.reshape(nruns*ngroups,n)  # reshaped to 2d
-            _,t = dt*mgrid[0:nruns*ngroups,0:n] # time for zero padded data
-        filter_apo = exp(-(t*fsigma)**3) # hypergaussian filter mask
-                                           # is applied as if first good bin were t=0
-        filter_apo = filter_apo/filter_apo.sum(axis=1)[0]/dt # approx normalization
-        dfa = 1/n/dt         # digital frequency resolution
-        y *= filter_apo # zero padded, filtered partial residues
-        yf *= filter_apo # zero padded, filtered full fit function
-        ey *= filter_apo # filteres 
-        fft_e = (sqrt(mean(fft.fft(ey)**2,axis=-1))).real#.reshape(ey.shape[0],1)*ones(y.shape) # one per asymmetry
-        fft_amplitude = fft.fft(y)  # amplitudes (complex), matrix with rows fft of each run
-        fftf_amplitude = fft.fft(yf)  # amplitudes (complex), same for fit function
-        if real:
-            ########################
-            # REAL PART
-            # APPLY PHASE CORRECTION
-            # try acme
-            ########################
-            if len(y_fit.shape)==1:
-                fftf_amplitude[start:stop], p0, p1, out = autops(fftf_amplitude[start:stop],'acme') # fix phase on theory 
-                out = out[:out.index('\n')]
-                self.log('Autophase: '+out)
-                fft_amplitude[start:stop] = ps(fft_amplitude[start:stop], p0=p0 , p1=p1).real 
-                ap = deepcopy(fft_amplitude[start:stop].real)
-                apf = deepcopy(fftf_amplitude[start:stop].real)            
-            else:
-                for k in range(fftf_amplitude.shape[0]):
-                    fftf_amplitude[k,start:stop], p0, p1, out = autops(
-                                              fftf_amplitude[k,start:stop],'acme') # fix phase on theory 
-                    out = out[:out.index('\n')]
-                    self.log('Autophase {}: '.format(k)+out)
-                    # fft_amplitude[k,start:stop], p0, p1, out = autops(fft_amplitude[k,start:stop],'acme') # fix phase on theory 
-                    fft_amplitude[k,start:stop] = ps(fft_amplitude[k,start:stop],p0=p0,p1=p1).real # same correction as theory
-                ap = deepcopy(fft_amplitude[:,start:stop].real)
-                apf = deepcopy(fftf_amplitude[:,start:stop].real)            
-            ylabel = 'FFT Real part [arb. units]'
-        else:
-            ##################
-            # POWER
-            ##################
-            if len(asymm.shape)==1:
-                ap = fft_amplitude.real[start:stop]**2+fft_amplitude.imag[start:stop]**2
-                apf = fftf_amplitude.real[start:stop]**2+fftf_amplitude.imag[start:stop]**2
-            else:
-                ap = fft_amplitude.real[:,start:stop]**2+fft_amplitude.imag[:,start:stop]**2
-                apf = fftf_amplitude.real[:,start:stop]**2+fftf_amplitude.imag[:,start:stop]**2
-            ylabel = 'FFT Power [arb. units]'
-        self.fig_fft = set_figure_fft(self.fig_fft,self.model_name_fft(),ylabel,
-                                    f,
-                                    ap,
-                                    apf,
-                                    fft_e,
-                                    group,
-                                    run_title)
-#        self.the_model._include_all_() # usual.the_model.mode: all components included
-        
-    def chi_fft(self,t_fit,y_fit,*pars):
-        """
-        returns f for the fft of residues
-
-        for the moment works only for single or sequential fits
-        """
-
-        from mujpy.tools.tools import int2_method_key, cstack
-        from numpy import vstack
-        the_model = self.the_model
-        # can be done without load, use new self._load
-        method_keys = int2_method_key(self.dashboard,self.the_model)
-        self.the_model._load_(t_fit,y_fit,method_keys) # wrong must pass rangetup to self.the_model
-        fft_include_components = []      
-        for component in self.dashboard["model_guess"]:
-            if "fft" in component.keys():
-                fft_include_components.append(component["fft"]) # conditionally subtract component
-            else:
-                fft_include_components.append('False') # fft of data if fft is not in model dict
-        self.the_model._fft_init(fft_include_components) # sets 
-        # distinguish list from list of lists 
-        # this applies to A20 single run multigroup sequential fits
-        fres = self.the_model._add_fft_(t_fit,y_fit,*pars)
-        if isinstance(pars,tuple):
-            f = cstack(t_fit,*pars)
-        else: 
-            self.the_model._add_(t_fit,*pars)
- 
-        return fres, f
 

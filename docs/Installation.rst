@@ -11,7 +11,14 @@ Linux
 -----
 
 Python comes with all distributions. [1]_
-It is best to create a virtual environment: run ``python3 -m venv ~/.mujpy-venv`` and lauch it by ``source ~/.mujpy-venv/bin/activate`` (``deactivate`` will exit venv). 
+
+.. _venv:
+
+It is best to create a virtual environment: 
+   
+* run ``python3 -m venv ~/.mujpy-venv`` 
+* lauch it by ``source ~/.mujpy-venv/bin/activate`` (plain ``deactivate`` will exit venv).
+
 The terminal prompt has now ``(.mujpy-venv)`` prepended. Install ``mujpy`` by running
 
 .. code::

@@ -261,28 +261,6 @@ class dashed(object):
             show_hide_tab(overlay,self.on_modal_display_change,self.tab) 
         return self.fig_fit 
 
-    def _draw_qt_ft(self, plot_range, fft_range, real):
-        """required only to display fft animation with the Qt backend GUI thread"""
-
-        from mujpy.mufitplot import mufitplot
-        from mujpy.tools.tools import ipyw_warning_dial, show_hide_tab
-        the_plot = mufitplot(
-            plot_range,
-            self.fit,
-            fft_range = fft_range,
-            real = real,
-            plot_out=None,
-            fig_fit=self.fig_fit,
-            fig_fft=self.fig_fft,
-        )
-        self.fig_fit = the_plot.fig
-        self.fig_fft = the_plot.fig_fft
-        if the_plot.warn_msg:
-            overlay = ipyw_warning_dial(title = the_plot.warn_msg[0],
-                                message = the_plot.warn_msg[1])
-            show_hide_tab(overlay,self.on_modal_display_change,self.tab)
-        return self.fig_fft
-
     def dashboard_suite_mismatch(self):
         """check if dashboard and suite are incompatible"""
 
@@ -414,7 +392,7 @@ class dashed(object):
         # TEMPORARY COMMENT TO KEEP ALL DEBUG LOGS
         self.board_box.outputs = ()
         # clears log
-        scan = self.model_box.children[0].children[0].value
+        scan = self.csv_order.value
         self.fit = mufit(self.suite,dashboard_file,dash_log = self.log,scan=scan,dashed=True) # writes text to board_box
         self.tab.selected_index = 2
         if self.fit.abort_msg: # fail empty suite, fit range, json load, check_pardicts 
@@ -487,77 +465,6 @@ class dashed(object):
             
             self.do_plot(guess)
 
-    def _on_FFT(self,b):
-        """FFT of residues, selected components only"""
-
-        from matplotlib import get_backend
-        from matplotlib.pyplot import ioff
-        from mujpy.mufit import mufit
-        from mujpy.mufitplot import mufitplot
-        from functools import partial
-
-        # later
-        # check that a fit was performed
-        if "lastfits" in self.fit.__dir_():
-            # select FFT checkbox for each components for the residues
-            i_left,i_right = 0,0
-            include_components = []
-            for k,compdict in enumerate(self.dashboard["model_guess"]):
-                # when k=0 is 'al' automatically 'False' (see tools.comp2widgets)
-                j = k%2 # left or right column
-                i = i_left if j==0 else i_right # navigate widget rows
-                include_components.append(self.model_box.children[1]
-                                            .children[j]
-                                            .children[i]
-                                            .children[1]
-                                            .children[5]
-                                            .value
-                                         )
-                if j==0:
-                    i_left += len(compdict["pardicts"])+2 # number of parameters + legend +1 
-                else:
-                    i_right += len(compdict["pardicts"])+2 # number of parameters + legend +1
-
-            # load include_components into fit.the_model
-            self.fit.the_model._fft_init(self,include_components)
-            fft_range = self.command_1.children[12].value # range
-            fft_range += ','+'{:.2f}'.format(self.command_1.children[13].value)
-            dt = self.fit.the_model._x_[1] - self.fit.the_model._x_[0]
-            max_freq = 1/(2*dt)
-            _, errmsg = derange(fft_range, max_freq)
-            if errmsg:
-                self.log(f'\n***************\n* no fft, uncleari fft range:\n'+errmsg)
-                self.tab.selected_index = 2
-                return
-
-            real = True
-
-            self.figure_box.outputs = ()
-
-            is_ipympl = "ipympl" in get_backend() or get_backend() == 'widget'
-
-            if is_ipympl:
-                with ioff():
-                    the_plot = mufitplot(
-                            plot_range,
-                            self.fit,
-                            fft_range = fft_range,
-                            real=real,
-                            fig_fit=self.fig_fit,
-                            fig_fft=self.fig_fft,
-                            plot_out=self.figure_box,
-                            )
-                    self.fig_fit = the_plot.fig
-                    self.fig_fft = the_plot.fig_fft
-            else:
-                self._qt_dispatcher.submit(
-                            partial(self._draw_qt_ft, plot_range, fft_range, real)
-                            )
-
-        else:
-            self.log('FFT of residues, please perform a fit first.')
-            self.tab.selected_index = 2
-
     def build_or_rebuild_commad_2ndrow(self):
         """
         builds or rebuilds second row self.command_1 of mudashed command_box
@@ -578,39 +485,46 @@ class dashed(object):
         buttonplot = Button(description='Plot',layout=Layout(width=command1_width[5]))
         buttonplot.on_click(self._on_Plot)
         buttonplot.style.button_color = self.command_button_color
-        buttonfft = Button(description='FFT',layout=Layout(width=command1_width[10]))
-        buttonfft.on_click(self._on_FFT)
-        buttonfft.style.button_color = self.command_button_color
-        RF_float = FloatText(value=0,
-                             description = 'RF', 
-                             tooltip='Rot Frame\nFreq [MHz]',
-                             layout=Layout(width=command1_width[9]))
+        RF_float = FloatText(
+            value=0,
+            description='RF',
+            tooltip='Rot Frame\nFreq [MHz]',
+            layout=Layout(width=command1_width[9]),
+        )
         RF_float.style.description_width = '25%'
-        LB_float = FloatText(value='0.3',
-                             description='LB',
-                             tooltip='μs-1\nfft filter',
-                             layout=Layout(width=command1_width[13]))
-        LB_float.style.description_width = '25%'
-        widgets = [buttonfit,
-                   Label(value='FR',layout=Layout(width=command1_width[1])),
-                   Text(value=fit_range,tooltip='fit start,stop,pack',layout=Layout(width=command1_width[2])),
-                   Label(value='VS',layout=Layout(width=command1_width[3])),
-                   Text(value=version,tooltip='version label',layout=Layout(width=command1_width[4])),
-                   buttonplot,
-                   Dropdown(options=['Fit','Guess'],value='Fit',layout=Layout(width=command1_width[6])),
-                   Label(value='PR',layout=Layout(width=command1_width[7])),
-                   Text(value=fit_range,tooltip='srt,stp,pack\nsrt,stp0,pack0,stp,pack',layout=Layout(width=command1_width[8])),
-                   RF_float,
-                   buttonfft,
-                   Label(value='νR',layout=Layout(width=command1_width[11])),
-                   Text(value='0,50.',tooltip='start, stop\n[MHz]',layout=Layout(width=command1_width[12])),
-                   LB_float 
-                    ]
-#        with self.board_box:
-#            self.log('build_or_rebuild_commad_2ndrow self.command_1.children {}'.format(widgets))
- 
-        self.command_1.children = widgets
-           
+
+        widgets = [
+            buttonfit,
+            Label(value='FR', layout=Layout(width=command1_width[1])),
+            Text(
+                value=fit_range,
+                tooltip='fit start,stop,pack',
+                layout=Layout(width=command1_width[2]),
+            ),
+            Label(value='VS', layout=Layout(width=command1_width[3])),
+            Text(
+                value=version,
+                tooltip='version label',
+                layout=Layout(width=command1_width[4]),
+            ),
+            buttonplot,
+            Dropdown(
+                options=['Fit', 'Guess'],
+                value='Fit',
+                layout=Layout(width=command1_width[6]),
+            ),
+            Label(value='PR', layout=Layout(width=command1_width[7])),
+            Text(
+                value=fit_range,
+                tooltip='srt,stp,pack\nsrt,stp0,pack0,stp,pack',
+                layout=Layout(width=command1_width[8]),
+            ),
+            RF_float,
+            self.csv_order,
+        ]
+
+        self.command_1.children = widgets          
+
     def build_model_editor_widgets(self):
         '''
         builds model [and glob] widgets, empty from NG_int, MN_text, or filled from self.dashboard (LF,LL)
@@ -638,16 +552,12 @@ class dashed(object):
         #gbt_style = "<style>.gbt_input input { background-color:#FFDAB9 !important; }</style>"
         #glotitle.add_class('gbt_input')
 
-        scan = Dropdown(description = 'csv order',
-                        options=['Run #','Temperature','B title field','Orientation'],
-                        value='Run #',
-                        layout={'width':'42%','height':'16pt'}
-                        )
+
         hspacer = Label(' ',layout={'width':'42%','height':'16pt'})
         modtitle = Text(value='model parameters',disabled=True,layout={'width':'14%','height':'16pt'}) 
         mod_style = "<style>.mod_input input { background-color:#DDC1B0 !important; }</style>"
         modtitle.add_class('mod_input')
-        model_title = HBox([scan,HTML(mod_style),modtitle,hspacer])
+        model_title = HBox([HTML(mod_style),hspacer,modtitle,hspacer])
         flags = ['~']
         if 'dashboard' in self.__dir__(): # 
             if 'globpardicts_guess' in self.dashboard:
@@ -1232,7 +1142,8 @@ class dashed(object):
                                                 message = self.suite.return_string)
                     show_hide_tab(overlay,self.on_modal_display_change,self.tab)
                 if self.suite.loadfirst: # 
-                    # inserted the hold_trait_notification to preserve Windows:
+                    self._refresh_detector_selection()
+                    self._refresh_data_plot_modes()                    # inserted the hold_trait_notification to preserve Windows:
                     with self.suite_box.hold_trait_notifications():
                         starttime_options = [' '.join(self.suite._the_runs_[k][0].get_timeStart_vector()) for k in range(self.suite.nruns)]
                         starttime_options.insert(0,'Run start times')
@@ -1588,20 +1499,24 @@ class dashed(object):
     def _on_csv_open(self, button):
         """Replace the previous controls with the CSV file dialog."""
         self._clear_plot_controls()
-        self.data_plot_mode.value = None
+        self.data_plot_mode.value = 'idle'
         self.plots_content.children = (self.csv_modal,)
 
     def _on_data_plot_mode(self, change):
-        """Replace the previous controls with stacked-fit controls."""
-        if change['new'] != 'stacked':
+        mode = change['new']
+
+        if mode not in ('stacked', 'detectors'):
             return
 
         self._clear_plot_controls()
         self.csv_modal.layout.display = 'none'
-        self.plots_content.children = (self.stacked_controls,)
 
-        # Allow the same action to be selected again.
-        self.data_plot_mode.value = None
+        if mode == 'stacked':
+            self.plots_content.children = (self.stacked_controls,)
+        else:
+            self.plots_content.children = (self.detectors_controls,)
+
+        self.data_plot_mode.value = 'idle'
 
     def _refresh_stacked_selection(self):
         """Populate the run selector after an actual successful fit."""
@@ -1622,7 +1537,8 @@ class dashed(object):
         self.stacked_runs.options = options
         self.stacked_runs.value = tuple(range(len(options)))
         self.stacked_range.value = f'0,{len(self.suite.time)},1'
-        self.data_plot_mode.disabled = not options
+        self._refresh_data_plot_modes()
+        # self.data_plot_mode.disabled = not options
         group_options = [
             (
                 f"Group {k + 1}: "
@@ -1964,6 +1880,692 @@ class dashed(object):
 
         return groups
 
+    def _on_detectors_plot(self, button):
+        from html import escape
+        from numpy import asarray
+        from IPython.display import display
+        from matplotlib import get_backend
+        from matplotlib.pyplot import ioff
+        from mujpy.tools.plot import plot_detectors
+
+        try:
+            selected = tuple(self.detectors_runs.value)
+
+            if not selected:
+                raise ValueError('Select at least one run.')
+
+            text = self.detectors_range.value.strip()
+            bin_range = None
+
+            if text:
+                fields = text.split(',')
+
+                if len(fields) != 2:
+                    raise ValueError('Enter two integers: start,stop.')
+
+                bin_range = tuple(int(field.strip()) for field in fields)
+
+            suite = self.suite
+            records = suite._detector_plot_data
+            prompt_run = getattr(suite, '_detector_plot_run', None)
+            series = []
+
+            for krun in selected:
+                runs = suite._the_runs_[krun]
+                histograms = []
+
+                for counter in range(len(records)):
+                    histo = asarray(
+                        runs[0].get_histo_vector(counter, 1),
+                        dtype=float,
+                    ).copy()
+
+                    for run in runs[1:]:
+                        histo += asarray(
+                            run.get_histo_vector(counter, 1),
+                            dtype=float,
+                        )
+
+                    histograms.append(histo)
+
+                numbers = '+'.join(str(n) for n in suite.runs[krun])
+
+                series.append({
+                    'label': f'#{numbers}',
+                    'histograms': histograms,
+                    'show_fit': (
+                        len(runs) == 1 and runs[0] is prompt_run
+                    ),
+                })
+
+            title = 'Detector histograms:'
+
+            def draw():
+                try:
+                    self.detectors_figure = plot_detectors(
+                        records,
+                        bin_range=bin_range,
+                        title=title,
+                        fig=getattr(self, 'detectors_figure', None),
+                        series=series,
+                    )
+                except Exception as exc:
+                    self.detectors_status.value = escape(
+                        f'Plot error: {exc}'
+                    )
+                    raise
+
+                self.detectors_status.value = 'Plot updated.'
+                return self.detectors_figure
+
+            dispatcher = getattr(self, '_qt_dispatcher', None)
+
+            if dispatcher is not None:
+                dispatcher.submit(draw)
+            else:
+                with ioff():
+                    fig = draw()
+
+                backend = get_backend().lower()
+                is_widget = 'ipympl' in backend or backend == 'widget'
+
+                self.detectors_plot_output.clear_output(wait=True)
+
+                with self.detectors_plot_output:
+                    display(fig.canvas if is_widget else fig)
+
+        except Exception as exc:
+            self.detectors_status.value = escape(f'Plot error: {exc}')
+
+    def _refresh_data_plot_modes(self):
+
+        options = [('Select the plot type', 'idle')]
+
+        suite = getattr(self, 'suite', None)
+        fit = getattr(self, 'fit', None)
+
+        if getattr(suite, '_detector_plot_data', None):
+            options.append(('Detectors plot', 'detectors'))
+
+        fit_available = (
+            fit is not None
+            and getattr(fit, 'suite', None) is suite
+            and fit.dofit
+            and not fit.abort_msg
+        )
+
+        self.residues_fft_button.layout.display = (
+            '' if fit_available else 'none'
+        )
+
+        if fit_available:
+            options.append(
+                ('Vertically stacked fit plots', 'stacked')
+            )
+
+        self.data_plot_mode.unobserve(
+            self._on_data_plot_mode,
+            names='value',
+        )
+        try:
+            self.data_plot_mode.options = options
+            self.data_plot_mode.value = 'idle'
+            self.data_plot_mode.disabled = len(options) == 1
+        finally:
+            self.data_plot_mode.observe(
+                self._on_data_plot_mode,
+                names='value',
+            )
+    def _refresh_detector_selection(self):
+        """Populate detector-plot choices after loading a suite."""
+        options = []
+
+        for krun, runs in enumerate(self.suite._the_runs_):
+            run = runs[0]
+            numbers = '+'.join(str(n) for n in self.suite.runs[krun])
+
+            label = (
+                f'Run {numbers}'
+                f' | T: {run.get_temp()}'
+                f' | B: {run.get_field()}'
+                f' | Orient: {run.get_orient()}'
+            )
+            options.append((label, krun))
+
+        self.detectors_runs.options = options
+        self.detectors_runs.value = (0,) if options else ()
+
+    def _on_residues_fft_selected(self, button):
+        """Display FFT controls and populate the fitted-suite run choices."""
+        options = []
+
+        for krun, runs in enumerate(self.fit.suite._the_runs_):
+            run = runs[0]
+            numbers = '+'.join(
+                str(n) for n in self.fit.suite.runs[krun]
+            )
+
+            label = (
+                f'Run {numbers}'
+                f' | T: {run.get_temp()}'
+                f' | B: {run.get_field()}'
+                f' | Orient: {run.get_orient()}'
+            )
+            options.append((label, krun))
+
+        # Preserve selections when reopening controls for the same runs.
+        if tuple(options) != tuple(self.residues_fft_runs.options):
+            self.residues_fft_runs.options = options
+            self.residues_fft_runs.value = (0,) if options else ()
+
+        cache = getattr(self, '_residues_fft_cache', None)
+
+        if cache is not None and cache['fit'] is not self.fit:
+            self._residues_fft_cache = None
+            self.residues_fft_output.clear_output()
+            self.residues_fft_status.value = (
+                'The fit changed. Press FFT to calculate its spectra.'
+            )
+        self._refresh_residues_fft_groups()
+        self._clear_plot_controls()
+        self.csv_modal.layout.display = 'none'
+        self.data_plot_mode.value = 'idle'
+
+        self.plots_content.children = (
+            self.residues_fft_controls,
+        )
+
+    def _residues_fft_component_flags(self):
+        """Read the component checkboxes in fitted-model order."""
+        components = self.fit.dashboard['model_guess']
+        acronym = ''.join(
+            component['name'] for component in components
+        )
+
+        if self.MN_text.value.strip() != acronym:
+            raise ValueError(
+                'The model editor changed; fit that model first.'
+            )
+
+        positions = [0, 0]
+        columns = self.model_box.children[1].children
+        flags = []
+
+        for k, component in enumerate(components):
+            column = k % 2
+            row = positions[column]
+
+            checkbox = (
+                columns[column]
+                .children[row]
+                .children[1]
+                .children[5]
+            )
+
+            flags.append(
+                False if component['name'] == 'al'
+                else bool(checkbox.value)
+            )
+
+            positions[column] += len(component['pardicts']) + 2
+
+        return tuple(flags)
+
+    def _on_residues_fft_request(self, button):
+        """Calculate a new FFT cache, then display it."""
+        from html import escape
+        from mujpy.tools.tools import calculate_residues_fft
+
+        try:
+            fit = getattr(self, 'fit', None)
+
+            if (
+                fit is None
+                or not fit.dofit
+                or fit.abort_msg
+                or fit.suite is not self.suite
+            ):
+                raise ValueError(
+                    'Perform a fit of the current suite first.'
+                )
+
+            flags = self._residues_fft_component_flags()
+
+            self._residues_fft_cache = None
+            self._residues_fft_cache = calculate_residues_fft(
+                fit,
+                tuple(range(fit.suite.nruns)),
+                flags,
+                self.residues_fft_lb.value,
+            )
+
+            self._redisplay_residues_fft()
+
+        except Exception as exc:
+            self.residues_fft_status.value = escape(
+                f'FFT error: {exc}'
+            )
+            raise
+
+    def _on_residues_fft_view_change(self, change):
+        """Redisplay cached spectra when display selections change."""
+        from html import escape
+
+        if getattr(self, '_residues_fft_updating', False):
+            return
+
+        if getattr(self, '_residues_fft_cache', None) is None:
+            return
+
+        try:
+            self._redisplay_residues_fft()
+        except Exception as exc:
+            self.residues_fft_status.value = escape(
+                f'FFT error: {exc}'
+            )
+            raise
+
+    def _on_residues_fft_inputs_change(self, change):
+        """LB changes require another FFT-button click."""
+        if getattr(self, '_residues_fft_cache', None) is not None:
+            self.residues_fft_status.value = (
+                'Inputs changed. Press FFT to update the cached spectra.'
+            )
+
+    def _redisplay_residues_fft(self):
+        """Prepare the selected cached spectra and request drawing."""
+        from functools import partial
+        from html import escape
+        from math import isfinite
+        from IPython.display import display
+        from matplotlib import get_backend
+        from matplotlib.pyplot import ioff
+        from mujpy.tools.tools import residues_fft_view
+
+        cache = getattr(self, '_residues_fft_cache', None)
+
+        if cache is None:
+            return
+
+        if cache['fit'] is not self.fit:
+            raise ValueError(
+                'The fit changed; press FFT to recalculate.'
+            )
+
+        if getattr(self, '_residues_fft_updating', False):
+            return
+
+        self._residues_fft_updating = True
+
+        try:
+            runs = tuple(self.residues_fft_runs.value)
+            groups = tuple(self.residues_fft_groups.value)
+
+            if not runs:
+                raise ValueError('Select at least one run.')
+
+            if not groups:
+                raise ValueError('Select at least one group.')
+
+            notices = []
+            text = self.residues_fft_range.value.strip()
+            nyquist = cache['nyquist']
+
+            if not text:
+                start, stop = 0.0, min(50.0, nyquist)
+
+                notices.append(
+                    'No frequency range supplied; '
+                    f'using 0–{stop:.6g} MHz.'
+                )
+            else:
+                fields = text.split(',')
+
+                if len(fields) != 2:
+                    raise ValueError(
+                        'Frequency range requires two floats: start,stop.'
+                    )
+
+                start, stop = (
+                    float(field.strip()) for field in fields
+                )
+
+                if (
+                    not all(isfinite(x) for x in (start, stop))
+                    or not 0 <= start < stop
+                ):
+                    raise ValueError(
+                        'Frequency range must satisfy 0 <= start < stop.'
+                    )
+
+                if stop > nyquist:
+                    stop = nyquist
+                    notices.append(
+                        'Stop frequency limited to Nyquist: '
+                        f'{nyquist:.6g} MHz.'
+                    )
+
+            if start >= stop:
+                raise ValueError(
+                    'The range starts at or above Nyquist '
+                    f'({nyquist:.6g} MHz).'
+                )
+
+            self.residues_fft_range.value = f'{start},{stop}'
+            frequency_range = (start, stop)
+
+            view = residues_fft_view(
+                cache,
+                frequency_range,
+                self.residues_fft_amplitude.value,
+            )
+
+            # Cached rows are ordered by run, then group.
+            ngroups = len(cache['fit'].suite.groups)
+
+            rows = [
+                k for k in range(len(cache['labels']))
+                if cache['runs'][k // ngroups] in runs
+                and k % ngroups in groups
+            ]
+
+            if not rows:
+                raise ValueError(
+                    'No cached spectra match the selected runs and groups.'
+                )
+
+            labels = [cache['labels'][k] for k in rows]
+
+            view = {
+                **view,
+                'data': view['data'][rows],
+                'model': view['model'][rows],
+            }
+
+            if view['warning']:
+                notices.append(view['warning'])
+
+            self.residues_fft_notice.value = (
+                '<span style="color:#b06000;">'
+                + escape(' '.join(notices))
+                + '</span>'
+                if notices else ''
+            )
+
+            pending = (
+                self.residues_fft_lb.value != cache['lb']
+                or self._residues_fft_component_flags() != cache['flags']
+            )
+
+            status = f'{len(labels)} spectra displayed.'
+
+            if pending:
+                status += (
+                    ' Showing cached inputs; '
+                    'press FFT to apply changes.'
+                )
+
+            draw = partial(
+                self._draw_residues_fft,
+                view,
+                labels,
+                cache['title'],
+                frequency_range,
+                status,
+            )
+
+            dispatcher = getattr(self, '_qt_dispatcher', None)
+
+            if dispatcher is not None:
+                dispatcher.submit(draw)
+            else:
+                with ioff():
+                    fig = draw()
+
+                backend = get_backend().lower()
+                is_widget = 'ipympl' in backend or backend == 'widget'
+
+                self.residues_fft_output.clear_output(wait=True)
+
+                with self.residues_fft_output:
+                    display(fig.canvas if is_widget else fig)
+
+        finally:
+            self._residues_fft_updating = False
+
+    def _draw_residues_fft(
+            self, view, labels, title, frequency_range, status):
+        from html import escape
+        from mujpy.tools.plot import plot_residues_fft
+
+        try:
+            self.residues_fft_figure = plot_residues_fft(
+                view,
+                labels,
+                title,
+                frequency_range,
+                fig=getattr(self, 'residues_fft_figure', None),
+            )
+        except Exception as exc:
+            self.residues_fft_status.value = escape(
+                f'Plot error: {exc}'
+            )
+            raise
+
+        self.residues_fft_status.value = escape(status)
+        return self.residues_fft_figure
+
+    def _on_residues_fft_inputs_change(self, change):
+        """Runs and LB require another FFT-button click."""
+        if getattr(self, '_residues_fft_cache', None) is not None:
+            self.residues_fft_status.value = (
+                'Inputs changed. Press FFT to update the cached spectra.'
+            )
+
+    def _redisplay_residues_fft(self):
+        """Prepare a range/phase view, then request drawing."""
+        from functools import partial
+        from html import escape
+        from math import isfinite
+        from IPython.display import display
+        from matplotlib import get_backend
+        from matplotlib.pyplot import ioff
+        from mujpy.tools.tools import residues_fft_view
+
+        cache = getattr(self, '_residues_fft_cache', None)
+
+        if cache is None:
+            return
+
+        if cache['fit'] is not self.fit:
+            raise ValueError(
+                'The fit changed; press FFT to recalculate.'
+            )
+
+        if getattr(self, '_residues_fft_updating', False):
+            return
+
+        self._residues_fft_updating = True
+
+        try:
+            notices = []
+            text = self.residues_fft_range.value.strip()
+            nyquist = cache['nyquist']
+
+            if not text:
+                start, stop = 0.0, min(50.0, nyquist)
+
+                notices.append(
+                    'No frequency range supplied; '
+                    f'using 0–{stop:.6g} MHz.'
+                )
+            else:
+                fields = text.split(',')
+
+                if len(fields) != 2:
+                    raise ValueError(
+                        'Frequency range requires two floats: start,stop.'
+                    )
+
+                start, stop = (
+                    float(field.strip()) for field in fields
+                )
+
+                if (
+                    not all(isfinite(x) for x in (start, stop))
+                    or not 0 <= start < stop
+                ):
+                    raise ValueError(
+                        'Frequency range must satisfy 0 <= start < stop.'
+                    )
+
+                if stop > nyquist:
+                    stop = nyquist
+                    notices.append(
+                        'Stop frequency limited to Nyquist: '
+                        f'{nyquist:.6g} MHz.'
+                    )
+
+            if start >= stop:
+                raise ValueError(
+                    'The range starts at or above Nyquist '
+                    f'({nyquist:.6g} MHz).'
+                )
+
+            self.residues_fft_range.value = f'{start},{stop}'
+            frequency_range = (start, stop)
+
+            view = residues_fft_view(
+                cache,
+                frequency_range,
+                self.residues_fft_amplitude.value,
+            )
+
+            groups = tuple(self.residues_fft_groups.value)
+
+            if not groups:
+                raise ValueError('Select at least one group.')
+
+            ngroups = len(cache['fit'].suite.groups)
+
+            # Cached rows are ordered by run, then group.
+            rows = [
+                k for k in range(len(cache['labels']))
+                if k % ngroups in groups
+            ]
+
+            labels = [cache['labels'][k] for k in rows]
+
+            view = {
+                **view,
+                'data': view['data'][rows],
+                'model': view['model'][rows],
+            }
+
+            if view['warning']:
+                notices.append(view['warning'])
+
+            self.residues_fft_notice.value = (
+                '<span style="color:#b06000;">'
+                + escape(' '.join(notices))
+                + '</span>'
+                if notices else ''
+            )
+
+            pending = (
+                tuple(self.residues_fft_runs.value) != cache['runs']
+                or self.residues_fft_lb.value != cache['lb']
+                or self._residues_fft_component_flags() != cache['flags']
+            )
+
+            status = f'{len(labels)} spectra displayed.'
+
+            if pending:
+                status += (
+                    ' Showing cached inputs; '
+                    'press FFT to apply changes.'
+                )
+
+            draw = partial(
+                self._draw_residues_fft,
+                view,
+                labels,
+                cache['title'],
+                frequency_range,
+                status,
+            )
+
+            dispatcher = getattr(self, '_qt_dispatcher', None)
+
+            if dispatcher is not None:
+                dispatcher.submit(draw)
+            else:
+                with ioff():
+                    fig = draw()
+
+                backend = get_backend().lower()
+                is_widget = 'ipympl' in backend or backend == 'widget'
+
+                self.residues_fft_output.clear_output(wait=True)
+
+                with self.residues_fft_output:
+                    display(fig.canvas if is_widget else fig)
+
+        finally:
+            self._residues_fft_updating = False
+
+    def _draw_residues_fft(
+            self, view, labels, title, frequency_range, status):
+        from html import escape
+        from mujpy.tools.plot import plot_residues_fft
+
+        try:
+            self.residues_fft_figure = plot_residues_fft(
+                view,
+                labels,
+                title,
+                frequency_range,
+                fig=getattr(self, 'residues_fft_figure', None),
+            )
+        except Exception as exc:
+            self.residues_fft_status.value = escape(
+                f'Plot error: {exc}'
+            )
+            raise
+
+        self.residues_fft_status.value = escape(status)
+        return self.residues_fft_figure
+
+    def _refresh_residues_fft_groups(self):
+        groups = self.fit.suite.groups
+
+        options = [
+            (
+                f"Group {k + 1}: "
+                f"{group['forward']} - {group['backward']}",
+                k,
+            )
+            for k, group in enumerate(groups)
+        ]
+
+        self.residues_fft_groups.unobserve(
+            self._on_residues_fft_view_change,
+            names='value',
+        )
+        try:
+            if tuple(options) != tuple(self.residues_fft_groups.options):
+                self.residues_fft_groups.options = options
+                self.residues_fft_groups.value = tuple(range(len(groups)))
+
+            self.residues_fft_groups.layout.display = (
+                '' if len(groups) > 1 else 'none'
+            )
+        finally:
+            self.residues_fft_groups.observe(
+                self._on_residues_fft_view_change,
+                names='value',
+            )
+
     def board(self):
         '''
         gui entry point, draws the gui editor in 3 stages: suite, model selection, editor
@@ -2252,6 +2854,18 @@ class dashed(object):
         board_width='930px'
         command_0 = HBox([]) # for initial gui, empty command
         self.command_1 = HBox([],layout={'width':'100%'})#self.mudashed_width}) # initial gui, empty command
+        self.csv_order = Dropdown(
+            description='csv order',
+            options=[
+                'Run #',
+                'Temperature',
+                'B title field',
+                'Orientation',
+            ],
+            value='Run #',
+            layout=Layout(width='240px', height='16pt'),
+            style={'description_width': '65px'},
+        )
         self.command_box = VBox([command_0,self.command_1],layout=box_layout) # initial gui, empty command
 
         # the next command box will contain self.command_0
@@ -2375,7 +2989,7 @@ class dashed(object):
         )
 
         self.csv_select_button = ValueButton(
-            description='Select CSV',
+            description='Parameter plots from CSV',
             tooltip='Select a CSV file from the csv folder',
             layout=Layout(width='180px'),
         )
@@ -2390,11 +3004,8 @@ class dashed(object):
 
         # Fit-data controls: enabled after an actual fit.
         self.data_plot_mode = Dropdown(
-            options=[
-                ('Data plots…', None),
-                ('Vertically stacked fit plots', 'stacked'),
-            ],
-            value=None,
+            options=[('Select the plot type', 'idle')],
+            value='idle',
             disabled=True,
             layout=Layout(width='300px'),
         )
@@ -2402,7 +3013,6 @@ class dashed(object):
             self._on_data_plot_mode,
             names='value',
         )
-
         self.stacked_runs = SelectMultiple(
             description='Runs:',
             options=[],
@@ -2454,6 +3064,152 @@ class dashed(object):
             layout=Layout(width='100%'),
         )
 
+        self.detectors_plot_button = Button(description='Plot')
+        self.detectors_plot_button.on_click(self._on_detectors_plot)
+
+        self.detectors_range = Text(
+            description='Bin range:',
+            placeholder='start,stop — blank uses prompt windows',
+            layout=Layout(width='480px'),
+        )
+
+        self.detectors_runs = SelectMultiple(
+            description='Runs:',
+            options=[],
+            rows=6,
+            layout=Layout(width='100%'),
+            style={'description_width': '60px'},
+        )
+
+        self.detectors_status = HTML()
+        self.detectors_plot_output = Output(
+            layout=Layout(width='100%'),
+        )
+
+        self.detectors_controls = VBox(
+            [
+                self.detectors_runs,
+                HBox([
+                    self.detectors_range,
+                    self.detectors_plot_button,
+                ]),
+                self.detectors_status,
+                self.detectors_plot_output,
+            ],
+            layout=Layout(width='100%'),
+        )
+        self.residues_fft_button = Button(
+            description='Residues FFT',
+            layout=Layout(width='160px', display='none'),
+        )
+        self.residues_fft_button.on_click(
+            self._on_residues_fft_selected
+        )
+
+        self.residues_fft_range = Text(
+            description='Frequency range:',
+            placeholder='start,stop [MHz]',
+            layout=Layout(width='340px'),
+            style={'description_width': '120px'},
+        )
+
+        self.residues_fft_lb = FloatText(
+            description='LB [MHz]:',
+            value=0.3,
+            tooltip='Spectral parameter for the antialiasing filter',
+            layout=Layout(width='210px'),
+            style={'description_width': '80px'},
+        )
+
+        self.residues_fft_amplitude = Dropdown(
+            description='Spectrum:',
+            options=[
+                ('Real amplitude', 'real'),
+                ('Imaginary amplitude', 'imag'),
+                ('Power', 'power'),
+            ],
+            value='real',
+            layout=Layout(width='290px'),
+            style={'description_width': '80px'},
+        )
+
+        self.residues_fft_runs = SelectMultiple(
+            description='Runs:',
+            options=[],
+            rows=5,
+            layout=Layout(width='580px'),
+            style={'description_width': '60px'},
+        )
+
+        self.residues_fft_plot_button = Button(
+            description='FFT',
+            layout=Layout(width='100px'),
+        )
+        self.residues_fft_plot_button.on_click(
+            self._on_residues_fft_request
+        )
+
+        self.residues_fft_notice = HTML()
+        self.residues_fft_status = HTML()
+        self.residues_fft_output = Output(
+            layout=Layout(width='100%'),
+        )
+
+        self.residues_fft_groups = SelectMultiple(
+            description='Groups:',
+            options=[],
+            rows=4,
+            layout=Layout(width='100%', display='none'),
+            style={'description_width': '60px'},
+        )
+
+        self.residues_fft_controls = VBox(
+            [
+                HBox([
+                    self.residues_fft_range,
+                    self.residues_fft_lb,
+                    self.residues_fft_plot_button,
+                ]),
+                HBox([
+                    self.residues_fft_amplitude,
+                    self.residues_fft_runs,
+                ]),
+                self.residues_fft_groups,
+                self.residues_fft_notice,
+                self.residues_fft_status,
+                self.residues_fft_output,
+            ],
+            layout=Layout(width='100%'),
+        )
+
+        self._residues_fft_cache = None
+        self._residues_fft_updating = False
+
+        # Commit a typed range with Enter or when leaving the field.
+        self.residues_fft_range.continuous_update = False
+
+        self.residues_fft_range.observe(
+            self._on_residues_fft_view_change,
+            names='value',
+        )
+        self.residues_fft_amplitude.observe(
+            self._on_residues_fft_view_change,
+            names='value',
+        )
+
+        self.residues_fft_groups.observe(
+            self._on_residues_fft_view_change,
+            names='value',
+        )
+
+        self.residues_fft_runs.observe(
+            self._on_residues_fft_inputs_change,
+            names='value',
+        )
+        self.residues_fft_lb.observe(
+            self._on_residues_fft_inputs_change,
+            names='value',
+        )
 # Shared lower area: its children change with the selected action.
         self.plots_content = VBox(
             [self.csv_notice],
@@ -2465,6 +3221,7 @@ class dashed(object):
                 HBox([
                     self.csv_select_button,
                     self.data_plot_mode,
+                    self.residues_fft_button,
                 ]),
                 self.plots_content,
             ],

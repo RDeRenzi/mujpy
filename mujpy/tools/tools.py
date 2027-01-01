@@ -2993,14 +2993,28 @@ def comp2widgets(component,k):
     #<div style="position: absolute; left: 75%; border-left: 1px solid gray; height: 50%;">75</div>
     #<div style="position: absolute; left: 100%; border-left: 2px solid black; height: 100%; transform: translateX(-100%);">100</div>
     width = ['15%','8%','5%','12%','7%','4%'] # total 36%
-    fft_check = Checkbox(value=True,
-                         tooltip='subtract\n(residues FFT)',
-                         indent=False,
-                         layout=Layout(width=width[5])
-                         )
-    if component["name"] == 'al':
-        fft_check.value = False
-        fft_check.disabled = True
+
+    is_alpha = component['name'].strip().lower() == 'al'
+
+    fft_check = Checkbox(
+        value=not is_alpha,
+        disabled=is_alpha,
+        tooltip='subtract\n(residues FFT)',
+        indent=False,
+        layout=Layout(width=width[5]),
+    )
+    if is_alpha:
+        def keep_alpha_fft_off(change):
+            if fft_check.value:
+                fft_check.value = False
+            if not fft_check.disabled:
+                fft_check.disabled = True
+
+        fft_check.observe(
+            keep_alpha_fft_off,
+            names=['value', 'disabled'],
+        )
+
     widgets = [Label(value='component:',layout=Layout(width=width[0])),
                Text(value=component['name'],disabled=True,layout=Layout(width=width[1])),
                Label(value='tag',layout=Layout(width=width[2])),
@@ -4018,6 +4032,322 @@ def diffunc(func):
         f2 = str(sympify(diff(fun,z))).replace('x',p0).replace('y',p1).replace('z',p2).replace('Abs','abs').replace('atan','arctan')
     # could be extended to four, five ...
         return [f0,f1,f2],ind
+
+def calculate_residues_fft(the_fit, runs, include_components, lb):
+    """Calculate unphased complex spectra from rebinned-count asymmetries."""
+
+    from numpy import (
+        asarray, atleast_2d, allclose, diff, exp, fft, isfinite,
+    )
+
+    suite = the_fit.suite
+    model = the_fit.the_model
+    runs = tuple(runs)
+    flags = tuple(bool(flag) for flag in include_components)
+
+    if not runs or any(k < 0 or k >= suite.nruns for k in runs):
+        raise ValueError('Select valid runs from the fitted suite.')
+
+    if not isfinite(lb) or lb < 0:
+        raise ValueError('LB must be finite and non-negative.')
+
+    limits, message = derange(
+        the_fit.dashboard['fit_range'],
+        suite.histoLength - 1,
+    )
+    if message:
+        raise ValueError(str(message))
+
+    tup = (
+        int(limits[0]),
+        int(limits[1]),
+        int(limits[2]) if len(limits) >= 3 else 1,
+    )
+
+    # Rebin grouped counts, then calculate asymmetries.
+    # This also restores the complete component mask.
+    model._rebin_(tup, the_fit.lastfits)
+
+    t = asarray(model._x_, dtype=float).copy()
+    y = atleast_2d(asarray(model._y_, dtype=float))
+    e = atleast_2d(asarray(model._e_, dtype=float))
+
+    if t.ndim != 1 or t.size < 2:
+        raise ValueError('FFT requires at least two time bins.')
+
+    dt = float(t[1] - t[0])
+
+    if (
+        not isfinite(t).all()
+        or dt <= 0
+        or not allclose(diff(t), dt, rtol=1e-8, atol=1e-12)
+    ):
+        raise ValueError(
+            'FFT requires uniformly spaced, increasing times.'
+        )
+
+    full = atleast_2d(asarray(
+        model._add_plot_(t, the_fit.lastfits),
+        dtype=float,
+    )).copy()
+
+    model._fft_init(flags)
+
+    try:
+        partial = atleast_2d(asarray(
+            model._add_plot_(t, the_fit.lastfits),
+            dtype=float,
+        )).copy()
+    finally:
+        model._include_all_()
+
+    ngroups = len(suite.groups)
+    expected = (suite.nruns * ngroups, t.size)
+
+    if any(a.shape != expected for a in (y, e, full, partial)):
+        raise ValueError(
+            f'Expected FFT input shape {expected}; got '
+            f'y={y.shape}, e={e.shape}, full={full.shape}, '
+            f'partial={partial.shape}.'
+        )
+
+    # Preserve the model's parameter mapping; select rows afterwards.
+    rows = [
+        krun * ngroups + kgroup
+        for krun in runs
+        for kgroup in range(ngroups)
+    ]
+
+    residues = y[rows] - partial[rows]
+    remaining = full[rows] - partial[rows]
+    reference = full[rows]
+
+    if not all(
+        isfinite(a).all()
+        for a in (residues, remaining, reference)
+    ):
+        raise ValueError('FFT input contains non-finite values.')
+
+    # Preserve your hypergaussian apodization and normalization.
+    window = exp(-((t - t[0]) * lb)**3)
+    window /= window.sum() * dt
+    nfft = 2 * t.size
+
+    from difflib import SequenceMatcher
+    from re import match
+
+    scan = getattr(the_fit, 'scan', None) or 'Run #'
+    scan_kind = str(scan[0] or 'R').strip()[0].upper()
+
+    def scan_label(run):
+        """Format the scan metadata; run numbers are already in the label."""
+        getters = {
+            'T': run.get_temp,
+            'B': run.get_field,
+            'O': run.get_orient,
+        }
+
+        if scan_kind not in getters:
+            return ''
+
+        text = str(getters[scan_kind]()).strip()
+
+        if scan_kind == 'O':
+            return f'Orient={text}'
+
+        result = match(
+            r'([-+]?(?:\d+(?:\.\d*)?|\.\d+)'
+            r'(?:[eE][-+]?\d+)?)\s*(.*?)\s*$',
+            text,
+        )
+
+        if result is None:
+            return f'{scan_kind}={text}'
+
+        value = float(result.group(1))
+        unit = result.group(2)
+
+        if scan_kind == 'T' and unit in ('', 'K'):
+            return f'T={value:.1f}K'
+
+        if scan_kind == 'B':
+            conversion = {'G': 0.1, 'mT': 1.0, 'T': 1000.0}
+
+            if unit in conversion:
+                return f'B={value * conversion[unit]:.1f}mT'
+
+        return f'{scan_kind}={text}'
+
+    labels = []
+    titles = []
+
+    for krun in runs:
+        run = suite._the_runs_[krun][0]
+        number = '+'.join(str(n) for n in suite.runs[krun])
+        scan_text = scan_label(run)
+        titles.append(get_title(run).split())
+
+        for group in suite.groups:
+            label = f'#{number}'
+
+            if scan_text:
+                label += f' | {scan_text}'
+
+            if ngroups > 1:
+                label += (
+                    f" [{group['forward']} - {group['backward']}]"
+                )
+
+            labels.append(label)
+
+    # Keep common title words in their original order.
+    common = titles[0]
+
+    for words in titles[1:]:
+        matcher = SequenceMatcher(
+            None, common, words, autojunk=False,
+        )
+        common = [
+            word
+            for block in matcher.get_matching_blocks()
+            for word in common[block.a:block.a + block.size]
+        ]
+
+    common_title = ' '.join(common)
+
+    components = the_fit.dashboard['model_guess']
+    subtracted = [
+        f"{component['name']}{component.get('label', k)}"
+        for k, (component, include) in enumerate(zip(components, flags))
+        if include and component['name'] != 'al'
+    ]
+
+    return {
+        'fit': the_fit,
+        'runs': runs,
+        'flags': flags,
+        'lb': float(lb),
+        'dt': dt,
+        'nyquist': 0.5 / dt,
+        'frequency': fft.rfftfreq(nfft, d=dt),
+        'residues': fft.rfft(
+            residues * window, n=nfft, axis=-1,
+        ),
+        'remaining': fft.rfft(
+            remaining * window, n=nfft, axis=-1,
+        ),
+        'reference': fft.rfft(
+            reference * window, n=nfft, axis=-1,
+        ),
+        'labels': labels,
+        'title': ' | '.join(
+            part
+            for part in (
+                common_title,
+                'Residues FFT',
+                'subtracted: ' + (
+                    ', '.join(subtracted) if subtracted else 'none'
+                ),
+            )
+            if part
+        ),
+        'phase_cache': None,
+    }
+
+
+def residues_fft_view(cache, frequency_range, spectrum='real'):
+    """Prepare a display interval without repeating the FFT."""
+
+    from numpy import (
+        asarray, empty_like, flatnonzero, isfinite, abs as nabs,
+    )
+
+    if spectrum not in ('real', 'imag', 'power'):
+        raise ValueError('Unknown FFT spectrum selection.')
+
+    start, stop = frequency_range
+    selected = flatnonzero(
+        (cache['frequency'] >= start)
+        & (cache['frequency'] <= stop)
+    )
+
+    if not selected.size:
+        raise ValueError(
+            'No Fourier bins in this range; widen the range.'
+        )
+
+    first = int(selected[0])
+    last = int(selected[-1]) + 1
+    band = slice(first, last)
+
+    frequency = cache['frequency'][band]
+    raw = cache['residues'][:, band]
+    theory = cache['remaining'][:, band]
+
+    # Power does not require phase correction.
+    if spectrum == 'power':
+        return {
+            'frequency': frequency,
+            'data': nabs(raw)**2,
+            'model': nabs(theory)**2,
+            'spectrum': spectrum,
+            'warning': '',
+        }
+
+    key = (first, last)
+    phase_cache = cache['phase_cache']
+
+    if phase_cache is None or phase_cache['key'] != key:
+        phased_data = empty_like(raw)
+        phased_model = empty_like(theory)
+        phases = []
+        skipped = 0
+
+        for k, reference in enumerate(cache['reference'][:, band]):
+            scale = nabs(reference).max()
+
+            flat = (
+                reference.size < 3
+                or scale == 0
+                or nabs(reference[1:] - reference[:-1]).sum()
+                   <= 1e-12 * scale
+            )
+
+            if flat:
+                p0 = p1 = 0.0
+                skipped += 1
+            else:
+                _, p0, p1, _ = autops(reference.copy(), 'acme')
+
+                if not isfinite(asarray([p0, p1])).all():
+                    raise ValueError(
+                        f"Autophase failed for {cache['labels'][k]}."
+                    )
+
+            phased_data[k] = ps(raw[k], p0=p0, p1=p1)
+            phased_model[k] = ps(theory[k], p0=p0, p1=p1)
+            phases.append((p0, p1))
+
+        phase_cache = {
+            'key': key,
+            'data': phased_data,
+            'model': phased_model,
+            'phases': phases,
+            'warning': (
+                f'Phase correction skipped for {skipped} flat or '
+                'too-short reference spectra.'
+                if skipped else ''
+            ),
+        }
+        cache['phase_cache'] = phase_cache
+
+    return {
+        'frequency': frequency,
+        'data': getattr(phase_cache['data'], spectrum),
+        'model': getattr(phase_cache['model'], spectrum),
+        'spectrum': spectrum,
+        'warning': phase_cache['warning'],
+    }
 
 
 """
