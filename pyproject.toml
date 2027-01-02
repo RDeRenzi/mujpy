@@ -34,7 +34,11 @@ dependencies = [
 		]
 
 [project.optional-dependencies]
-qt = ["PyQt5"]
+qt = [
+    "PyQt5==5.15.11",
+    "PyQt5-sip==12.19.0",
+    "ipykernel>=6.29.5,<7",
+]
 
 [project.urls]
 Repository = "https://github.com/RDeRenzi/mujpy"

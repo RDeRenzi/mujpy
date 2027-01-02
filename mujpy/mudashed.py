@@ -335,17 +335,22 @@ class dashed(object):
                         plot_out=self.figure_box,
                         fig_fit=self.fig_fit,
                         )
-                self.fig_fit = the_plot.figi
+                self.fig_fit = the_plot.fig
                 self.plot_data = the_plot.plot_data
                 if the_plot.warn_msg:
                     overlay = ipyw_warning_dial(title = the_plot.warn_msg[0],
                                         message = the_plot.warn_msg[1])
                     show_hide_tab(overlay,self.on_modal_display_change,self.tab)
-        else:
-
+        elif self._qt_dispatcher is not None:
             self._qt_dispatcher.submit(
-                        partial(self._draw_qt, guess, plot_range, rotfreq)
-                        )
+                partial(self._draw_qt, guess, plot_range, rotfreq)
+            )
+        else:
+            raise RuntimeError(
+                f'Unsupported plotting backend: {get_backend()}. '
+                'Run %matplotlib ipympl or %matplotlib qt '
+                'before creating the dashboard.'
+            )
 
     def _on_Fit(self,b):
         """

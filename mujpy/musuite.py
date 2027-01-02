@@ -285,7 +285,10 @@ class suite(object):
         if self._the_runs_[0][0].get_facility().upper() != 'ISIS':
             # only needed for string (background per bin) which is 0!
             tup = (0,self.histoLength,1)
-            _,_,_,_,_,string = self.slice_for_back_counts(k,-1,tup) # 0.07 s per MusrRoot file on pc34 
+            loaded_index = len(self._the_runs_) - 1
+            _, _, _, _, _, string = self.slice_for_back_counts(
+                loaded_index, -1, tup
+            )
             self.console(string)#
 
         return True, ''
@@ -294,12 +297,18 @@ class suite(object):
         """Resize background storage, preserving existing run rows."""
         from numpy import zeros
 
-        nruns = self.nruns
+        # nruns can lag behind while append_runs is loading new entries.
+        nruns = max(self.nruns, len(self._the_runs_))
         numhis = self.numhis if nruns else getattr(self, 'numhis', 0)
+        shape = (nruns, numhis)
 
         for name in ('back_f', 'back_b'):
             previous = getattr(self, name, None)
-            backgrounds = zeros((nruns, numhis))
+
+            if previous is not None and previous.shape == shape:
+                continue
+
+            backgrounds = zeros(shape)
 
             if previous is not None:
                 rows = min(previous.shape[0], nruns)
